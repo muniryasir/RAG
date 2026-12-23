@@ -16,8 +16,8 @@ HEAD = {
 class _Sources:
     """Numbers the clauses as they are used."""
 
-    def __init__(self, c, client: str):
-        self.c, self.client, self.items, self.index = c, client, [], {}
+    def __init__(self, c):
+        self.c, self.client, self.items, self.index = c, "", [], {}
 
     def cite(self, r: check.Reason) -> str:
         if not r.document_id or not r.clause:
@@ -39,6 +39,14 @@ class _Sources:
         self.items.append({"n": n, **about, **place, "why": "rights", "sure": True})
         return n
 
+    def record(self, licences: list[dict]) -> None:
+        """Every contract that shaped the answer is a source, cited or not. If one is later closed to this person, the
+        answer is hidden with it."""
+        have = {s["asset_id"] for s in self.items}
+        for x in licences:
+            if str(x["document_id"]) not in have:
+                self.add(x["document_id"], x["title"], "document", None, "")
+
 
 def _span(u: question.Use) -> str:
     if not u.dated:
@@ -54,27 +62,60 @@ def answer(c, user: User, q: str, client_id: UUID | None) -> tuple[str, list[dic
     """(text, sources), or None when the question isn't about using an image we can name."""
     if not question.about_rights(q):
         return None
-    images = question.images_named(c, user, q, client_id)
-    if not images:
+    named = question.images_named(c, user, q, client_id)
+    if not named.images:
         return None
     use = question.use(q)
-    known = store.for_images(c, user, [i["id"] for i in images])
-    src = _Sources(c, images[0]["client"])
+    clients = {w for i in named.images for w in question._words(i["client"])}
+    unclear = question.unclear(use, named.words | clients)
+    known = store.for_images(c, user, [i["id"] for i in named.images])
+    src = _Sources(c)
     parts = []
-    for im in images:
+    for im in named.images:
         src.client = im["client"]
         photo = src.add(im["id"], im["title"], "image", None, im["title"])
         name = f"{_escape(im['title'])} [{photo}]"
         licences, hidden = known[im["id"]]
-        lines = [f"## {name}"] if len(images) > 1 else []
-        if len(use.channels) > 1:
-            lines += _several(licences, hidden, use, src, name, len(images) == 1)
-        else:
-            lines += _one(licences, hidden, use, src, name, len(images) == 1)
+        alone = len(named.images) == 1
+        lines = [] if alone else [f"## {name}"]
+        results = [(ch, check.check(licences, hidden, ch, use.territories, use.start, use.end, unclear)) for ch in use.channels or [None]]
+        lines += _write(results, licences, name if alone else "", src)
         parts.append("\n".join(lines))
-    asked = [*(CHANNELS[ch] for ch in use.channels), *([use.territory] if use.territory else []), _span(use)]
+        src.record(licences)
+    asked = [*(CHANNELS[ch] for ch in use.channels), *use.territories, _span(use)]
     parts.append(f"Checked for: {'; '.join(asked)}. Ask the person who handles rights before you publish.")
     return "\n\n".join(parts), src.items
+
+
+def _write(results, licences, name, src) -> list[str]:
+    about = f" This is about {name}." if name else ""
+    channel, r = results[0]
+    if r.verdict == "none":
+        return [f"**No licence is on file{f' for {name}' if name else ''}.** Don't use it until you have one."]
+    if len(results) > 1:
+        out = [about.strip()] if about else []
+        for ch, x in results:
+            out += ["", f"**{CHANNELS[ch]}: { {'yes': 'yes', 'no': 'no', 'ask': 'check first'}[x.verdict] }**", *_reasons(x, src)]
+        return out + _notes(next((x for _, x in results if x.verdict != "no"), r), src)
+    if channel:
+        return [HEAD[r.verdict] + about, "", *_reasons(r, src), *_notes(r, src)]
+    # No kind of use was named, so there is nothing to say yes to. Say how things stand and what is covered.
+    head = {"yes": "**The licence is running.**", "ask": HEAD["ask"], "no": HEAD["no"]}[r.verdict]
+    out = [head + about, "", *_reasons(r, src)]
+    if r.verdict != "no":
+        grants = [x for x in licences if x["kind"] == "licence"]
+        consents = [x for x in licences if x["kind"] == "release"]
+        ok = [
+            title
+            for k, title in CHANNELS.items()
+            if any(g["channels"].get(k) == "yes" for g in grants) and all(x["channels"].get(k) == "yes" for x in consents)
+        ]
+        where = sorted({t for g in grants for t in g["territories"]})
+        less = sorted({t for g in grants for t in g["excluded"]})
+        if ok:
+            place = f" Territory: {', '.join(where) or 'not recorded'}{f', without {", ".join(less)}' if less else ''}."
+            out += ["", f"Covered uses: {', '.join(ok)}.{place} Name the use and the country to check it."]
+    return out + _notes(r, src)
 
 
 def _reasons(result: check.Result, src: _Sources) -> list[str]:
@@ -83,39 +124,11 @@ def _reasons(result: check.Result, src: _Sources) -> list[str]:
     lines = []
     for r in shown:
         quote = f" “{_escape(r.clause['quote'])}”" if r.clause and r.verdict != "yes" else ""
-        lines.append(f"- {r.text}{quote}{src.cite(r)}")
+        lines.append(f"- {_escape(r.text)}{quote}{src.cite(r)}")
     return lines
 
 
 def _notes(result: check.Result, src: _Sources) -> list[str]:
     if result.verdict == "no" or not result.notes:
         return []
-    return ["", "These conditions apply too:", *(f"- {_escape(n.text)}{src.cite(n)}" for n in result.notes[:4])]
-
-
-def _one(licences, hidden, use, src, name, alone) -> list[str]:
-    channel = use.channels[0] if use.channels else None
-    r = check.check(licences, hidden, channel, use.territory, use.start, use.end)
-    if r.verdict == "none":
-        return [f"**No licence is on file{f' for {name}' if alone else ''}.** Don't use it until you have one."]
-    head = HEAD[r.verdict]
-    if alone:
-        head += f" This is about {name}."
-    out = [head, "", *_reasons(r, src)]
-    if not channel and r.verdict != "no":
-        grants = [lic for lic in licences if lic["kind"] == "licence"]
-        ok = [n for k, n in CHANNELS.items() if any(g["channels"].get(k) == "yes" for g in grants)
-              and all(x["channels"].get(k) != "no" for x in licences if x["kind"] == "release")]  # fmt: skip
-        if ok:
-            out += ["", f"Covered: {', '.join(ok)}."]
-    return out + _notes(r, src)
-
-
-def _several(licences, hidden, use, src, name, alone) -> list[str]:
-    results = [(ch, check.check(licences, hidden, ch, use.territory, use.start, use.end)) for ch in use.channels]
-    if results[0][1].verdict == "none":
-        return [f"**No licence is on file{f' for {name}' if alone else ''}.** Don't use it until you have one."]
-    out = [f"This is about {name}."] if alone else []
-    for ch, r in results:
-        out += ["", f"**{CHANNELS[ch]}: {({'yes': 'yes', 'no': 'no', 'ask': 'check first'})[r.verdict]}**", *_reasons(r, src)]
-    return out + _notes(max((r for _, r in results), key=lambda r: r.verdict == "yes"), src)
+    return ["", "These conditions apply too:", *(f"- {_escape(n.text)}{src.cite(n)}" for n in result.notes[:6])]

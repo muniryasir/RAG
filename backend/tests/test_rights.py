@@ -7,8 +7,7 @@ import pytest
 from conftest import FILES
 from test_access import ask
 
-from app.auth import User
-from app.rights import check, question, reading, store
+from app.rights import check, places, question, reading, store
 
 BAY = "skerrow-travel/bay-from-the-ridge.jpg"
 CONTRACT = "skerrow-travel/Photo licence SKR-014 Halvorsen.pdf"
@@ -17,12 +16,20 @@ CONTRACT = "skerrow-travel/Photo licence SKR-014 Halvorsen.pdf"
 def licence(**change):
     channels = dict.fromkeys(reading.CHANNELS, "no") | {"website": "yes", "outdoor": "ask"}
     base = {"document_id": "d", "title": "Doc", "kind": "licence", "starts": date(2026, 1, 1), "ends": date(2027, 1, 31)}
-    base |= {"perpetual": False, "channels": channels, "territories": ["United Kingdom"], "restrictions": "", "credit": None}
+    base |= {
+        "perpetual": False,
+        "channels": channels,
+        "territories": ["United Kingdom"],
+        "excluded": [],
+        "restrictions": "",
+        "credit": None,
+        "approved": True,
+    }
     return base | {"evidence": {}, "confirmed_at": "yes"} | change
 
 
-def verdict(*licences, channel="website", territory="United Kingdom", start=date(2026, 6, 1), end=None, hidden=0):
-    return check.check(list(licences), hidden, channel, territory, start, end).verdict
+def verdict(*licences, channel="website", territory="United Kingdom", start=date(2026, 6, 1), end=None, hidden=0, unclear=""):
+    return check.check(list(licences), hidden, channel, [territory] if territory else [], start, end, unclear).verdict
 
 
 def test_the_decision():
@@ -32,6 +39,7 @@ def test_the_decision():
     assert verdict(licence(), territory="Ireland") == "no" and verdict(licence(territories=["Worldwide"]), territory="Ireland") == "yes"
     assert verdict(licence(territories=[])) == "ask" and verdict(licence(ends=None)) == "ask"
     assert verdict(licence(ends=None, perpetual=True), start=date(2050, 1, 1)) == "yes"
+    assert verdict(licence(approved=False)) == "ask" and verdict(licence(), unclear="on T-shirts") == "ask"
     assert verdict(licence(confirmed_at=None)) == "ask" and verdict(licence(confirmed_at=None), channel="tv") == "no"
 
 
@@ -62,7 +70,9 @@ def test_the_mark_on_a_photo():
     assert mark(licence(ends=today + timedelta(days=60))) == "soon" and mark(licence(ends=today)) == "soon"
     assert mark(licence(ends=today - timedelta(days=1))) == "expired" and mark(licence(starts=date(2026, 7, 1))) == "upcoming"
     assert mark(licence(confirmed_at=None)) == "draft"
-    assert mark(licence(ends=None, perpetual=True)) == "active"
+    assert mark(licence(ends=None, perpetual=True)) == "active" and mark(licence(ends=None)) == "unclear"
+    assert mark(licence(approved=False)) == "draft" and mark(licence(), hidden=1) == "unclear"
+    assert mark(licence(), licence(kind="release", starts=date(2026, 9, 1))) == "upcoming"
     assert mark(licence(), licence(kind="release", ends=today - timedelta(days=1))) == "expired"
 
 
@@ -124,8 +134,21 @@ def pair(world):
 
 def body(t, doc, **change):
     lic = t.get(f"/api/assets/{doc}/rights").json()["licence"]
-    keys = ("kind", "licensor", "starts", "ends", "perpetual", "exclusive", "credit", "channels", "territories", "restrictions")
-    return {k: lic[k] for k in keys} | change
+    keys = (
+        "kind",
+        "licensor",
+        "starts",
+        "ends",
+        "perpetual",
+        "exclusive",
+        "credit",
+        "channels",
+        "territories",
+        "excluded",
+        "restrictions",
+        "updated_at",
+    )
+    return {k: lic[k] for k in keys} | {"images": [i["id"] for i in t.get(f"/api/assets/{doc}/rights").json()["images"]]} | change
 
 
 def test_a_hidden_contract_is_mentioned_but_never_shown(world, pair):
@@ -197,10 +220,10 @@ def test_moving_an_image_to_another_client_drops_its_licence(world, pair):
 def test_questions_are_understood():
     today = date(2026, 12, 24)
     u = question.use("Can we use the bay photo in a TV ad in the UK next March?", today)
-    assert (u.channels, u.territory, u.start, u.end) == (["tv"], "United Kingdom", date(2027, 3, 1), date(2027, 3, 31))
+    assert (u.channels, u.territories, u.start, u.end) == (["tv"], ["United Kingdom"], date(2027, 3, 1), date(2027, 3, 31))
     assert not question.use("may we use it on billboards", today).dated
     assert question.use("in May", today).start == date(2027, 5, 1)
-    assert question.use("can we show us the bay", today).territory is None
+    assert question.use("can we show us the bay", today).territories == []
     for q in ("Can I put the blue door on a billboard?", "Is the teapot cleared for packaging?", "When does the bay licence expire?"):
         assert question.about_rights(q), q
     for q in (
@@ -224,21 +247,186 @@ def test_rights_answers_in_chat(world):
     assert ask(t, "What is the fee in the Halvorsen licence?")[-1]["engine"] == "offline"
 
 
-def test_a_model_reading_needs_the_contracts_own_words(monkeypatch):
+def test_a_model_reading_needs_quotes_that_say_so(monkeypatch):
     passages = [
-        {"page": 1, "heading": "1. Use", "body": "The image may be used on the website."},
-        {"page": 2, "heading": "2. Term", "body": "Ends on 28 February\n2027."},
+        {"page": 1, "heading": "1. Use", "body": "The image may be used for the website only. It must not appear near alcohol brands."},
+        {"page": 2, "heading": "2. Term", "body": "It ends on 28 February\n2027. Germany and Poland."},
     ]
     reply = {
-        "kind": "licence", "starts": None, "ends": "2030-01-01", "territories": ["Worldwide"], "channels": {"website": "yes", "tv": "yes"},
-        "quotes": {"term": "the licence runs until 2030", "territories": "worldwide use", "channel:website": "used on the website"},
+        "starts": None, "ends": "2035-01-01", "territories": ["Worldwide"], "channels": {"website": "yes", "tv": "yes", "print": "yes"},
+        "restrictions": ["It must not appear near alcohol brands.", "Only on Sundays."],
+        "quotes": {"term": "ends on 28 February 2027", "territories": "website", "channel:tv": "website only", "channel:print": "in print"},
     }  # fmt: skip
     monkeypatch.setattr(store.engines, "name", lambda: "anthropic")
     monkeypatch.setattr(store.engines, "label", lambda: "m")
     monkeypatch.setattr(store.engines, "ask", lambda *a, **k: "Here it is:\n" + json.dumps(reply))
     r, engine = store.draft("Licence", passages, force=True)
-    assert engine == "m" and r.ends == date(2027, 2, 28) and r.territories == []
-    assert r.channels["website"] == "yes" and r.channels["tv"] == "ask"
+    assert engine == "m" and r.ends == date(2027, 2, 28) and "Worldwide" not in r.territories
+    assert (r.channels["website"], r.channels["tv"], r.channels["print"]) == ("yes", "ask", "ask")
+    assert "alcohol" in r.restrictions and "Sundays" not in r.restrictions
+    reply |= {"territories": ["Poland", "Germany"], "quotes": {"territories": "Germany and Poland"}}
+    assert set(store.draft("Licence", passages, force=True)[0].territories) == {"Germany", "Poland"}
     monkeypatch.setattr(store.engines, "ask", lambda *a, **k: "I can't do that.")
     assert store.draft("Licence", passages, force=True)[1] == "rules"
-    assert User
+
+
+def read(*clauses, title="Photo licence"):
+    return reading.read(title, [{"page": 1, "heading": h, "body": b} for h, b in clauses])
+
+
+@pytest.mark.parametrize(
+    "refused,clauses",
+    [
+        (
+            {"outdoor", "tv"},
+            [("2. Use", "The Images may be used on the website. The Images cannot be used on billboards or on television.")],
+        ),
+        ({"tv", "cinema"}, [("2. Rights granted", "Website use. Television and cinema rights are reserved to the Photographer.")]),
+        ({"packaging"}, [("2. Rights granted", "Website and email. Packaging rights remain with the Photographer.")]),
+        ({"tv", "cinema"}, [("2. Media", "All media save for television and cinema.")]),
+        ({"tv"}, [("2. Media", "All media apart from television.")]),
+        ({"tv"}, [("2. Usage", "Website is granted. Should the Client wish to use television, a new licence must be agreed.")]),
+        ({"tv", "packaging"}, [("2. Licence", "All media."), ("3. Exceptions", "Television and packaging are excluded.")]),
+        (
+            {"packaging", "outdoor"},
+            [("2. Licence", "All media."), ("9. Special conditions", "Must not appear on packaging or billboards.")],
+        ),
+        ({"website", "social"}, [("2. Use", "Printed brochures. The Photographer may show the images on her website and social media.")]),
+        ({"website"}, [("2. Media", "Online advertising only.")]),
+        ({"outdoor"}, [("2. Media", "Website. Outdoor use is subject to payment of 900 GBP.")]),
+        ({"tv"}, [("2. Media", "Website. Television on request.")]),
+        ({"tv"}, [("2. Usage", "Website and print. The Licensee shall refrain from television use.")]),
+        ({"tv"}, [("2. Media", "Website from 1 March 2026 to 28 February 2027; television until 30 June 2026.")]),
+        ({"tv", "print"}, [("2. Media", "harbour.jpg: website, print, television. cliff.jpg: website.")]),
+        ({"packaging"}, [("2. Usage", "Website. The image is barred from packaging.")]),
+        ({"website", "tv"}, [("2. Media", "All media."), ("4. Term", "The licence was terminated on 30 June 2026.")]),
+    ],
+)
+def test_a_refusal_is_never_read_as_permission(refused, clauses):
+    r = read(*clauses)
+    assert not {c for c in refused if r.channels[c] == "yes"}, r.channels
+
+
+@pytest.mark.parametrize(
+    "text,starts,ends,perpetual",
+    [
+        (
+            "From 1 March 2026 to 28 February 2027, renewable by agreement until 28 February 2029.",
+            date(2026, 3, 1),
+            date(2027, 2, 28),
+            False,
+        ),
+        ("From March 2026 until February 2027.", date(2026, 3, 1), date(2027, 2, 28), False),
+        ("From 1 March 2026 to 28 February 2027. The credit must be kept in perpetuity.", date(2026, 3, 1), date(2027, 2, 28), False),
+        ("One year from delivery. The Client may buy a perpetual licence for 4,000 GBP.", None, None, False),
+        ("The duty of confidence is perpetual.", None, None, False),
+        ("The licence ends on 31 August 2026 and was granted on 1 March 2026.", None, None, False),
+        ("The licence is perpetual.", None, None, True),
+    ],
+)
+def test_terms_that_are_easy_to_misread(text, starts, ends, perpetual):
+    r = read(("4. Term", text))
+    assert (r.starts, r.ends, r.perpetual) == (starts, ends, perpetual)
+
+
+def test_places():
+    assert places.find("Ukraine, Indiana, usage and Germany") == ["Ukraine", "Germany"]
+    r = read(("3. Territory", "Worldwide, excluding the United States and Canada."))
+    assert (r.territories, r.excluded) == (["Worldwide"], ["United States", "Canada"])
+    r = read(("3. Territory", "The image may not be used in the United States. It may be used in Canada."))
+    assert (r.territories, r.excluded) == (["Canada"], ["United States"])
+    assert read(("3. Territory", "United Kingdom. Use in Ireland requires a further licence.")).territories == ["United Kingdom"]
+    yes = [(["Worldwide"], [], "Japan"), (["Europe"], [], "United Kingdom"), (["European Union"], [], "Ireland")]
+    no = [
+        (["Worldwide"], ["United States"], "United States"),
+        (["European Union"], [], "United Kingdom"),
+        (["United Kingdom"], [], "Worldwide"),
+    ]
+    part = [(["Germany"], [], "European Union"), (["Worldwide"], ["France"], "Europe"), (["Worldwide"], ["France"], "Worldwide")]
+    for want, cases in (("yes", yes), ("no", no), ("ask", part)):
+        assert [places.covers(*x) for x in cases] == [want] * len(cases)
+    assert places.exact("UK") == "United Kingdom" and places.exact("Worldwide except the US") is None and places.exact("Ukrain") is None
+
+
+def test_what_kind_of_contract():
+    text = ("Usage", "All media.")
+    assert read(text, title="Model consent form").kind == "release"
+    assert read(("1", "I am the owner of the cottage and give permission."), text, title="Property release").kind == "release"
+    assert read(("2. Usage", "Website. A model release is held by the Licensor.")).kind == "licence"
+
+
+@pytest.fixture
+def bay(world):
+    """The bay photo with a confirmed licence for the UK and Ireland, for online use, until a year from now."""
+    image = world.add("bay-from-the-ridge.jpg", (FILES / BAY).read_bytes())
+    doc = world.add("licence.pdf", (FILES / CONTRACT).read_bytes())
+    t = world.sign_in("sea_editor")
+    year = date.today().year
+    record = body(t, doc, starts=f"{year - 1}-01-01", ends=f"{year + 1}-12-31")
+    assert t.put(f"/api/assets/{doc}/licence", json=record).status_code == 200
+    return image, doc, t
+
+
+def test_only_a_fully_understood_question_gets_a_yes(bay):
+    t = bay[2]
+
+    def yes(q):
+        return ask(t, q)[-1]["text"].startswith("**Yes")
+
+    assert yes("Can we use the bay photo on our website in the UK?") and yes("Can Sea Co use the bay photo in its newsletter?")
+    for q in (
+        "Can we use the bay photo in Japan?", "Can we use the bay photo on T-shirts?", "Can we use the bay photo?",
+        "Can we use the bay photo on the website in the UK and the US?", "Can we use the bay photo on the website until 2050?",
+        "Can we use the bay photo on the website on 01/06/2027?", "Can we use the bay photo on the website next summer?",
+        "Can we use the bay photo on the website for the next ten years?", "Can we use the bay window photo on the website?",
+        "Can we use the bay photo on the website and as a bus wrap?", "When does the bay licence expire?",
+        "Can we run the bay photo on the website forever?", "Can we use the bay photo on the website in New York?",
+    ):  # fmt: skip
+        assert not yes(q), q
+
+
+def test_new_links_wait_for_a_person(world, bay):
+    _, doc, t = bay
+    other = world.add("mountain-lake.jpg", (FILES / "skerrow-travel/red-dusk.jpg").read_bytes())  # the name is in the contract
+    assert t.get(f"/api/assets/{other}/rights").json()["status"]["state"] == "draft"
+    assert t.post(f"/api/assets/{other}/rights/check", json={"channel": "website", "territory": "UK"}).json()["verdict"] == "ask"
+    t.post(f"/api/assets/{doc}/licence/images", json={"asset_id": other, "linked": True})
+    assert t.get(f"/api/assets/{other}/rights").json()["status"]["state"] == "active"
+
+
+def test_an_image_left_out_by_name_is_not_linked(world):
+    image = world.add("red-dusk.jpg", (FILES / "skerrow-travel/red-dusk.jpg").read_bytes())
+    doc = world.add(
+        "l.md", b'# Licence\n\n## 1. Term\n\nThe licence is perpetual.\n\n## 2. Use\n\nThis licence does not cover "Red dusk".\n'
+    )
+    t = world.sign_in("sea_viewer")
+    assert t.get(f"/api/assets/{doc}/rights").json()["licence"]
+    assert t.get(f"/api/assets/{image}/rights").json()["licences"] == []
+
+
+def test_an_answer_is_hidden_with_the_contract_it_used(world, bay):
+    _, doc, _ = bay
+    t = world.sign_in("sea_viewer")
+    cv = ask(t, "Can we use the bay photo?")[0]["conversation_id"]
+    assert "not included" in t.get(f"/api/conversations/{cv}").text  # a condition of the contract
+    world.sign_in("admin").post(f"/api/assets/{doc}/move", json={"client_id": str(world.tea)})
+    after = t.get(f"/api/conversations/{cv}")
+    assert "not included" not in after.text and after.json()["messages"][1]["hidden"]
+
+
+def test_an_outdated_page_cannot_undo_a_correction(world, bay):
+    _, doc, t = bay
+    stale = body(t, doc)
+    fixed = body(t, doc)
+    fixed["channels"] = fixed["channels"] | {"website": "no"}
+    assert world.sign_in("admin").put(f"/api/assets/{doc}/licence", json=fixed).status_code == 200
+    assert t.put(f"/api/assets/{doc}/licence", json=stale).status_code == 409
+    assert t.get(f"/api/assets/{doc}/rights").json()["licence"]["channels"]["website"] == "no"
+
+
+def test_typed_places_are_never_guessed(bay):
+    image, doc, t = bay
+    for bad in ("Worldwide except United States", "Ukrain"):
+        assert t.put(f"/api/assets/{doc}/licence", json=body(t, doc, territories=[bad])).status_code == 422
+        assert t.post(f"/api/assets/{image}/rights/check", json={"channel": "website", "territory": bad}).status_code == 422
+    assert t.post(f"/api/assets/{image}/rights/check", json={"channel": "website", "territory": "UK, USA"}).json()["verdict"] != "yes"

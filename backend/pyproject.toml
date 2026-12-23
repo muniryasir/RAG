@@ -35,4 +35,6 @@ line-length = 140
 select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["B008", "S608", "S603", "S607"]
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106"]
+"tests/*" = ["E501", "S101", "S105", "S106"]
+"app/rights/reading.py" = ["E501"] # long patterns read better on one line
+"app/rights/places.py" = ["E501"]

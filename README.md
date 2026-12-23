@@ -13,7 +13,7 @@ An agency's files live in folders named `final_v3`. The photo is in one place, t
 **Usage rights**
 
 - **Reads licences and releases.** Who granted what, for which uses, where and until when, each with the sentence that says so.
-- **A person confirms every reading.** Until then, nothing shows as licensed.
+- **A person confirms every reading**, and which images it is about. Until then, nothing shows as licensed.
 - **Marks every image** as licensed, ending soon, ended or without a licence.
 - **Checks a planned use** by channel, country and dates, and quotes the clauses for and against.
 
@@ -59,7 +59,7 @@ flowchart LR
 Some decisions worth explaining:
 
 - **A language model never decides whether an image may be used.** It can help to read a contract, but only values it can back with the contract's own words are kept, and a person confirms them. From there, plain rules give the same answer every time.
-- **What a contract doesn't grant counts as a no**, and what it leaves unclear as "check first". A photographer's licence is needed for a yes, and a release from an owner can still block it.
+- **What a contract doesn't grant counts as a no**, and what it leaves unclear as "check first". The same goes for the question: "on T-shirts" or "until next summer" can't be checked, so the answer can't be yes. A photographer's licence is needed for a yes, and a release from an owner can still block it.
 - **A contract you can't open is mentioned, not quoted.** Otherwise the app would either leak its terms or wrongly say that there is no licence.
 - **Access is checked inside the search query, not after it.** Filtering the results afterwards would return too few of them and could reveal that a hidden file exists.
 - **Exact vector search instead of an approximate index.** An approximate index picks its candidates before the access rule applies, so someone who sees few files can get nothing back. Exact search is always right, and quick enough for a library of this size.

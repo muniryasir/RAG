@@ -12,7 +12,7 @@ const GROUPS: [string, string, Mark["state"][]][] = [
   ["Ended", "Take these down, or renew the licence.", ["expired"]],
   ["Ending in the next 60 days", "Renew now, or plan a replacement.", ["soon"]],
   ["No licence on file", "Don't use these until you have one.", ["none"]],
-  ["Waiting for someone", "The contract isn't confirmed, hasn't started, or is in a place you can't open.", ["draft", "upcoming", "hidden"]],
+  ["Waiting for someone", "The contract or its link isn't confirmed, is unclear, hasn't started, or is in a place you can't open.", ["draft", "unclear", "upcoming", "hidden"]],
   ["Licensed", "Each contract still limits where and how. Open the image to check a use.", ["active"]],
 ];
 

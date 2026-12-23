@@ -2,12 +2,12 @@ export type Me = { id: string; email: string; name: string; is_admin: boolean; e
 export type Role = "viewer" | "editor" | null;
 export type Project = { id: string; name: string; role: Role; files: number };
 export type Place = { id: string; name: string; role: Role; files: number; projects: Project[] };
-export type Mark = { state: "none" | "hidden" | "draft" | "upcoming" | "expired" | "soon" | "active"; until: string | null };
+export type Mark = { state: "none" | "hidden" | "draft" | "upcoming" | "expired" | "soon" | "active" | "unclear"; until: string | null };
 export type Clause = { page: number | null; heading: string | null; quote: string };
 export type Allow = "yes" | "no" | "ask";
 export type Licence = {
   document_id: string; title?: string; kind: "licence" | "release"; licensor: string | null; starts: string | null; ends: string | null;
-  perpetual: boolean; exclusive: boolean | null; credit: string | null; channels: Record<string, Allow>; territories: string[];
+  perpetual: boolean; exclusive: boolean | null; credit: string | null; channels: Record<string, Allow>; territories: string[]; excluded: string[]; updated_at: string; approved?: boolean;
   restrictions: string; evidence: Record<string, Clause>; engine: string; dismissed: boolean; confirmed: boolean; confirmed_at: string | null; confirmed_by?: string | null;
 };
 export type Reason = { verdict: Allow; text: string; document_id: string | null; title: string | null; clause: Clause | null };

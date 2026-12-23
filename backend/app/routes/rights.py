@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,19 +9,18 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from ..access import get_asset, visible
 from ..auth import User, current_user
 from ..db import conn
-from ..rights import check, store
-from ..rights.reading import CHANNELS, territories_in
+from ..rights import check, places, store
+from ..rights.reading import CHANNELS
 
 router = APIRouter(tags=["rights"])
 Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
-SHOWN = (
-    "document_id, kind, licensor, starts, ends, perpetual, exclusive, credit, channels, territories, restrictions, evidence, engine,"
-    " dismissed, confirmed_at"
-)
+FIELDS = """document_id kind licensor starts ends perpetual exclusive credit channels territories excluded restrictions evidence engine
+dismissed confirmed_at updated_at""".split()
+SHOWN = ", ".join(f"l.{f}" for f in FIELDS)
 
 
 def _public(lic: dict) -> dict:
-    return {k: v for k, v in lic.items() if k in {*SHOWN.replace(" ", "").split(","), "title"}} | {"confirmed": bool(lic["confirmed_at"])}
+    return {k: v for k, v in lic.items() if k in (*FIELDS, "title", "approved")} | {"confirmed": bool(lic["confirmed_at"])}
 
 
 @router.get("/channels")
@@ -43,7 +42,7 @@ def asset_rights(asset_id: UUID, user: User = Depends(current_user)):
         ).fetchone()
         see, p = visible(user)
         images = c.execute(
-            f"SELECT a.id, a.title, coalesce(la.linked, false) AS linked FROM assets a"
+            f"SELECT a.id, a.title, coalesce(la.linked, false) AS linked, coalesce(la.approved, false) AS approved FROM assets a"
             f" LEFT JOIN licence_assets la ON la.asset_id = a.id AND la.document_id = %(doc)s"
             f" WHERE a.kind = 'image' AND a.client_id = %(cl)s AND {see} ORDER BY a.title",
             {"doc": asset_id, "cl": a["client_id"], **p},
@@ -57,7 +56,7 @@ def asset_rights(asset_id: UUID, user: User = Depends(current_user)):
 
 class Plan(BaseModel):
     channel: Literal[tuple(CHANNELS)] | None = None  # type: ignore[valid-type]
-    territory: Short | None = None
+    territory: Short | None = None  # one place, or several with commas between them
     start: date | None = None
     end: date | None = None
 
@@ -72,16 +71,23 @@ class Plan(BaseModel):
 
 @router.post("/assets/{asset_id}/rights/check")
 def check_use(asset_id: UUID, body: Plan, user: User = Depends(current_user)):
-    place = None
-    if body.territory:
-        found = territories_in(body.territory)
-        place = found[0] if found else body.territory
+    where = _places(body.territory.split(",")) if body.territory else []
     with conn() as c:
         a = get_asset(c, user, asset_id)
         if a["kind"] != "image":
             raise HTTPException(422, "Only images can be checked.")
         licences, hidden = store.for_images(c, user, [asset_id])[asset_id]
-    return check.check(licences, hidden, body.channel, place, body.start, body.end)
+    return check.check(licences, hidden, body.channel, where, body.start, body.end)
+
+
+def _places(names: list[str]) -> list[str]:
+    """Known names only: a place that isn't understood must not turn into another one."""
+    out = []
+    for name in filter(None, (n.strip() for n in names)):
+        if not (known := places.exact(name)):
+            raise HTTPException(422, f"“{name}” isn't a country or region we know. Use one name each, with commas between them.")
+        out.append(known)
+    return list(dict.fromkeys(out))
 
 
 class Licence(BaseModel):
@@ -93,7 +99,10 @@ class Licence(BaseModel):
     exclusive: bool | None = None
     credit: Short | None = None
     channels: dict[Literal[tuple(CHANNELS)], Literal["yes", "no", "ask"]]  # type: ignore[valid-type]
-    territories: list[Short] = Field(max_length=60)
+    territories: list[Short] = Field(max_length=200)
+    excluded: list[Short] = Field([], max_length=200)
+    images: list[UUID] = Field([], max_length=2000)  # the linked images this person looked at and approves
+    updated_at: datetime  # of the record they looked at
     restrictions: Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)] = ""
 
     @model_validator(mode="after")
@@ -120,14 +129,16 @@ def confirm(document_id: UUID, body: Licence, user: User = Depends(current_user)
         old = c.execute("SELECT * FROM licences WHERE document_id = %s FOR UPDATE", (document_id,)).fetchone()
         if not old:
             raise HTTPException(404, "This document has no rights record. Read it as a contract first.")
-        new = body.model_dump()
-        new["territories"] = list(dict.fromkeys(territories_in(t)[0] if territories_in(t) else t for t in new["territories"] if t))
+        if old["updated_at"] != body.updated_at:
+            raise HTTPException(409, "Someone else changed this record while you had it open. Load the page again to see it.")
+        new = body.model_dump(exclude={"images", "updated_at"})
+        new["territories"], new["excluded"] = _places(new["territories"]), _places(new["excluded"])
         new["channels"] = {k: new["channels"].get(k, "ask") for k in CHANNELS}
         # A clause proves the value it was read from. When a person changes the value, the quote no longer backs it.
         proof = dict(old["evidence"])
         if (old["starts"], old["ends"], old["perpetual"]) != (new["starts"], new["ends"], new["perpetual"]):
             proof.pop("term", None)
-        for k in ("territories", "credit", "exclusive"):
+        for k in ("territories", "excluded", "credit", "exclusive"):
             if old[k] != new[k]:
                 proof.pop(k, None)
         for k in CHANNELS:
@@ -136,9 +147,13 @@ def confirm(document_id: UUID, body: Licence, user: User = Depends(current_user)
         c.execute(
             "UPDATE licences SET kind = %(kind)s, licensor = %(licensor)s, starts = %(starts)s, ends = %(ends)s, perpetual = %(perpetual)s,"
             " exclusive = %(exclusive)s, credit = %(credit)s, channels = %(channels)s, territories = %(territories)s,"
+            " excluded = %(excluded)s,"
             " restrictions = %(restrictions)s, evidence = %(evidence)s, dismissed = false, confirmed_by = %(by)s, confirmed_at = now(),"
             " updated_at = now() WHERE document_id = %(id)s",
             new | {"channels": Jsonb(new["channels"]), "evidence": Jsonb(proof), "by": user.id, "id": document_id},
+        )
+        c.execute(
+            "UPDATE licence_assets SET approved = true WHERE document_id = %s AND linked AND asset_id = ANY(%s)", (document_id, body.images)
         )
     return {"ok": True}
 
@@ -188,8 +203,8 @@ def set_link(document_id: UUID, body: Link, user: User = Depends(current_user)):
         if not c.execute("SELECT 1 FROM licences WHERE document_id = %s AND NOT dismissed", (document_id,)).fetchone():
             raise HTTPException(404, "This document has no rights record.")
         c.execute(
-            "INSERT INTO licence_assets (document_id, asset_id, linked, automatic) VALUES (%s, %s, %s, false)"
-            " ON CONFLICT (document_id, asset_id) DO UPDATE SET linked = excluded.linked, automatic = false",
+            "INSERT INTO licence_assets (document_id, asset_id, linked, automatic, approved) VALUES (%s, %s, %s, false, true)"
+            " ON CONFLICT (document_id, asset_id) DO UPDATE SET linked = excluded.linked, automatic = false, approved = true",
             (document_id, body.asset_id, body.linked),
         )
     return {"ok": True}

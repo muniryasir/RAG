@@ -98,6 +98,10 @@ def add_demo() -> None:
             "UPDATE licences l SET confirmed_at = now(), confirmed_by = (SELECT id FROM users WHERE email = 'marcus@demo.example')"
             " FROM assets a WHERE a.id = l.document_id AND a.title NOT LIKE 'Show home%'"
         )
+        c.execute(
+            "UPDATE licence_assets SET approved = true FROM licences l"
+            " WHERE l.document_id = licence_assets.document_id AND l.confirmed_at IS NOT NULL"
+        )
     print("\nDemo ready. Sign in with any of these, all with the password: " + password)
     for name, email, admin, grants in PEOPLE:
         what = "admin, sees everything" if admin else ", ".join(f"{g[0]}{'' if g[1] else ' (one project)'}: {g[2]}" for g in grants)
