@@ -1,9 +1,7 @@
 from typing import Annotated
-from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .. import search, storage
@@ -11,16 +9,17 @@ from ..access import check_place, get_asset, visible
 from ..auth import User, current_user
 from ..config import settings
 from ..db import conn
+from ..files import send_original, send_preview
 from ..ingest import cards, extract, index, worker
 from ..rights import check, store
 
 router = APIRouter(tags=["library"])
 LIST = (
-    "a.id, a.title, a.filename, a.kind, a.mime, a.size, a.width, a.height, a.pages, a.ocr_pages, a.tags, a.status, a.error,"
+    "a.id, a.title, a.filename, a.kind, a.mime, a.size, a.width, a.height, a.pages, a.duration, a.version, a.ocr_pages,"
+    " a.tags, a.status, a.error,"
     " a.client_id, a.project_id, a.created_at, a.updated_at, cl.name AS client, pr.name AS project"
 )
 JOINS = "FROM assets a JOIN clients cl ON cl.id = a.client_id LEFT JOIN projects pr ON pr.id = a.project_id"
-PRIVATE = {"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"}
 
 
 @router.get("/places")
@@ -69,7 +68,7 @@ def list_assets(
     q: Annotated[str, Query(max_length=300)] = "",
     client_id: UUID | None = None,
     project_id: UUID | None = None,
-    kind: Annotated[str | None, Query(pattern="^(image|document)$")] = None,
+    kind: Annotated[str | None, Query(pattern="^(image|document|video|audio)$")] = None,
     tag: Annotated[str | None, Query(max_length=40)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 60,
@@ -102,7 +101,7 @@ def list_assets(
 
 def _mark(c, user: User, items: list[dict]) -> list[dict]:
     """Adds the rights mark to each image."""
-    known = store.for_images(c, user, [i["id"] for i in items if i["kind"] == "image"])
+    known = store.for_images(c, user, [i["id"] for i in items if i["kind"] in ("image", "video")])
     for i in items:
         i["rights"] = check.status(*known[i["id"]]) if i["id"] in known else None
     return items
@@ -117,27 +116,26 @@ def upload(
 ):
     with conn() as c:
         check_place(c, user, client_id, project_id)
-    filename = (file.filename or "file").replace("\\", "/").split("/")[-1].strip()[:200] or "file"
-    filename = "".join(ch for ch in filename if ch.isprintable())
-    key, size, sha = storage.save(file.file)
+    new = _take(file)
+    stem = new["filename"].rsplit(".", 1)[0].replace("_", " ").replace("-", " ").strip()
+    title = (stem[:1].upper() + stem[1:]) or new["filename"]
+    see, p = visible(user)
     try:
-        kind, mime = extract.sniff(storage.original(key), filename)
-        stem = filename.rsplit(".", 1)[0].replace("_", " ").replace("-", " ").strip()
-        title = (stem[:1].upper() + stem[1:]) or filename
         with conn() as c:
+            same = c.execute(
+                f"SELECT a.id, a.title FROM assets a WHERE a.sha256 = %(sha)s AND {see} LIMIT 5", {"sha": new["sha256"], **p}
+            ).fetchall()
             row = c.execute(
-                "INSERT INTO assets (client_id, project_id, kind, title, filename, mime, size, sha256, storage_key, uploaded_by)"
-                " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-                (client_id, project_id, kind, title, filename, mime, size, sha, key, user.id),
+                "INSERT INTO assets (client_id, project_id, kind, title, filename, mime, size, sha256, storage_key, uploaded_by) VALUES"
+                " (%(cl)s, %(pr)s, %(kind)s, %(title)s, %(filename)s, %(mime)s, %(size)s, %(sha256)s, %(storage_key)s, %(by)s)"
+                " RETURNING id",
+                new | {"cl": client_id, "pr": project_id, "title": title, "by": user.id},
             ).fetchone()
-    except extract.Unreadable as e:
-        storage.delete(key)
-        raise HTTPException(422, str(e)) from e
     except BaseException:
-        storage.delete(key)
+        storage.delete(new["storage_key"])
         raise
     worker.wake()
-    return {"id": row["id"], "status": "queued"}
+    return {"id": row["id"], "status": "queued", "same_as": same}
 
 
 @router.get("/assets/{asset_id}")
@@ -145,12 +143,24 @@ def asset(asset_id: UUID, user: User = Depends(current_user)):
     with conn() as c:
         a = get_asset(c, user, asset_id)
         a["passages"] = c.execute(
-            "SELECT id, page, heading, body FROM chunks WHERE asset_id = %s AND source = 'document' ORDER BY ord LIMIT 500",
+            "SELECT id, page, heading, body, at_seconds FROM chunks WHERE asset_id = %s AND source = 'document' ORDER BY ord LIMIT 500",
             (asset_id,),
         ).fetchall()
         by = c.execute("SELECT name FROM users WHERE id = %s", (a["uploaded_by"],)).fetchone()
+        a["versions"] = c.execute(
+            "SELECT v.version, v.filename, v.size, v.replaced_at, u.name AS uploaded_by FROM asset_versions v"
+            " LEFT JOIN users u ON u.id = v.uploaded_by WHERE v.asset_id = %s ORDER BY v.version DESC",
+            (asset_id,),
+        ).fetchall()
+        see, p = visible(user)
+        a["alike"] = c.execute(
+            f"SELECT a.id, a.title, cl.name AS client, a.sha256 = %(sha)s AS same FROM assets a JOIN clients cl ON cl.id = a.client_id"
+            f" WHERE a.id <> %(id)s AND {see} AND (a.sha256 = %(sha)s OR bit_count(a.looks # %(looks)s::bit(64)) <= 6)"
+            f" ORDER BY same DESC, a.title LIMIT 12",
+            {"id": asset_id, "sha": a["sha256"], "looks": a["looks"], **p},
+        ).fetchall()
     a["uploaded_by"] = by and by["name"]
-    for private in ("storage_key", "sha256", "claimed_at", "attempts"):
+    for private in ("storage_key", "sha256", "claimed_at", "attempts", "looks"):
         a.pop(private)
     return a
 
@@ -228,8 +238,10 @@ def reprocess(asset_id: UUID, user: User = Depends(current_user)):
 def delete(asset_id: UUID, user: User = Depends(current_user)):
     with conn() as c:
         a = get_asset(c, user, asset_id, "editor")
+        keys = [v["storage_key"] for v in c.execute("SELECT storage_key FROM asset_versions WHERE asset_id = %s", (asset_id,))]
         c.execute("DELETE FROM assets WHERE id = %s", (asset_id,))
-    storage.delete(a["storage_key"])
+    for key in [a["storage_key"], *keys]:
+        storage.delete(key)
     return {"ok": True}
 
 
@@ -237,9 +249,7 @@ def delete(asset_id: UUID, user: User = Depends(current_user)):
 def download(asset_id: UUID, inline: bool = False, user: User = Depends(current_user)):
     with conn() as c:
         a = get_asset(c, user, asset_id)
-    show = inline and (a["mime"] == "application/pdf" or a["mime"].startswith("image/"))
-    headers = PRIVATE | {"Content-Disposition": f"{'inline' if show else 'attachment'}; filename*=UTF-8''{quote(a['filename'], safe='')}"}
-    return FileResponse(storage.original(a["storage_key"]), media_type=a["mime"], headers=headers)
+    return send_original(a, inline)
 
 
 @router.get("/assets/{asset_id}/preview")
@@ -249,25 +259,95 @@ def preview(
     page: Annotated[int, Query(ge=1, le=settings.max_pages)] = 1,
     user: User = Depends(current_user),
 ):
-    """A WebP of the image or of one PDF page. Made on first use, then kept."""
     with conn() as c:
         a = get_asset(c, user, asset_id)
-    name = "thumb" if size == "thumb" and page == 1 else f"{size}{page}"
-    path = storage.preview(a["storage_key"], name)
-    if not path.exists():
-        part = path.with_name(f"{path.name}.{uuid4().hex}.part")  # several people may open the same page at once
+    return send_preview(a, size, page)
+
+
+# Versions
+
+
+def _take(file: UploadFile) -> dict:
+    """Stores an upload and works out what it is. The caller deletes it again if anything later fails."""
+    filename = (file.filename or "file").replace("\\", "/").split("/")[-1].strip()[:200] or "file"
+    filename = "".join(ch for ch in filename if ch.isprintable())
+    key, size, sha = storage.save(file.file)
+    try:
+        kind, mime = extract.sniff(storage.original(key), filename)
+    except extract.Unreadable as e:
+        storage.delete(key)
+        raise HTTPException(422, str(e)) from e
+    except BaseException:
+        storage.delete(key)
+        raise
+    return {"kind": kind, "mime": mime, "filename": filename, "storage_key": key, "size": size, "sha256": sha}
+
+
+def _replace(c, a: dict, new: dict, user: User) -> None:
+    """Puts a new file in an asset's place and keeps the old one. Its card, links and rights records stay with it."""
+    if new["kind"] != a["kind"]:
+        raise HTTPException(422, f"A new version of this {a['kind']} has to be {'an' if a['kind'][0] in 'ai' else 'a'} {a['kind']} too.")
+    if new["sha256"] == a["sha256"]:
+        raise HTTPException(409, "That is the same file as the current version.")
+    ok = c.execute(
+        "UPDATE assets SET filename = %(filename)s, mime = %(mime)s, size = %(size)s, sha256 = %(sha256)s, storage_key = %(storage_key)s,"
+        " version = version + 1, uploaded_by = %(by)s, status = 'queued', attempts = 0, error = NULL, looks = NULL, updated_at = now()"
+        " WHERE id = %(id)s AND version = %(v)s AND status IN ('ready', 'failed') RETURNING id",
+        new | {"id": a["id"], "v": a["version"], "by": user.id},
+    ).fetchone()
+    if not ok:
+        raise HTTPException(409, "This file is being processed or was just changed. Try again in a moment.")
+    old = {k: a[k] for k in ("filename", "mime", "size", "sha256", "storage_key", "uploaded_by", "version")}
+    c.execute(
+        "INSERT INTO asset_versions (asset_id, version, filename, mime, size, sha256, storage_key, uploaded_by)"
+        " VALUES (%(id)s, %(version)s, %(filename)s, %(mime)s, %(size)s, %(sha256)s, %(storage_key)s, %(uploaded_by)s)",
+        old | {"id": a["id"]},
+    )
+    # What someone confirmed was the old file. A new contract, or a new picture under an old contract, needs a new look.
+    c.execute("UPDATE licences SET confirmed_at = NULL, confirmed_by = NULL WHERE document_id = %s", (a["id"],))
+    c.execute("UPDATE licence_assets SET approved = false WHERE %s IN (document_id, asset_id)", (a["id"],))
+
+
+@router.post("/assets/{asset_id}/versions", status_code=201)
+def add_version(asset_id: UUID, file: Annotated[UploadFile, File()], user: User = Depends(current_user)):
+    with conn() as c:
+        get_asset(c, user, asset_id, "editor")
+    new = _take(file)
+    try:
+        with conn() as c:
+            _replace(c, get_asset(c, user, asset_id, "editor"), new, user)
+    except BaseException:
+        storage.delete(new["storage_key"])
+        raise
+    worker.wake()
+    return {"ok": True}
+
+
+def _version(c, asset_id: UUID, version: int) -> dict:
+    v = c.execute("SELECT * FROM asset_versions WHERE asset_id = %s AND version = %s", (asset_id, version)).fetchone()
+    if not v:
+        raise HTTPException(404, "That version doesn't exist.")
+    return v
+
+
+@router.get("/assets/{asset_id}/versions/{version}/file")
+def download_version(asset_id: UUID, version: int, user: User = Depends(current_user)):
+    with conn() as c:
+        get_asset(c, user, asset_id)
+        return send_original(_version(c, asset_id, version))
+
+
+@router.post("/assets/{asset_id}/versions/{version}/restore", status_code=201)
+def restore(asset_id: UUID, version: int, user: User = Depends(current_user)):
+    """Brings an earlier file back as the newest version, so nothing in between is lost."""
+    with conn() as c:
+        a = get_asset(c, user, asset_id, "editor")
+        old = _version(c, asset_id, version)
+        key = storage.copy(old["storage_key"])
         try:
-            made = extract.make_preview(
-                storage.original(a["storage_key"]),
-                a["mime"],
-                part,
-                900 if size == "thumb" else 1800,
-                page - 1,
-            )
-        except Exception:
-            made = False
-        if not made:
-            part.unlink(missing_ok=True)
-            raise HTTPException(404, "This file has no preview.")
-        part.replace(path)
-    return FileResponse(path, media_type="image/webp", headers=PRIVATE)
+            _replace(c, a, {k: old[k] for k in ("filename", "mime", "size", "sha256")} | {"kind": a["kind"], "storage_key": key}, user)
+        except BaseException:
+            storage.delete(key)
+            raise
+    worker.wake()
+    return {"ok": True}

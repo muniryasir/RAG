@@ -1,6 +1,7 @@
 """The local models: text and image embeddings and the re-ranker. All run on the CPU, with no per-use cost."""
 
 import threading
+from collections.abc import Iterator
 from functools import lru_cache
 
 import numpy as np
@@ -53,6 +54,22 @@ def rerank(query: str, passages: list[str]) -> list[float]:
     return list(_get(TextCrossEncoder, RERANKER).rerank(query, passages, batch_size=16)) if passages else []
 
 
+@lru_cache
+def _whisper():
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(settings.whisper_model, device="cpu", compute_type="int8", download_root=str(settings.models_dir))
+
+
+def transcribe(sound: np.ndarray) -> Iterator[tuple[float, str]]:
+    """(second, words) for each stretch of speech. `sound` is mono, 16,000 samples a second."""
+    with _load:
+        model = _whisper()
+    for s in model.transcribe(sound, vad_filter=True, beam_size=3)[0]:
+        if text := s.text.strip():
+            yield s.start, text
+
+
 def download() -> None:
     """Fetch every model now, so the first upload or search doesn't wait for it."""
     for cls, name in (
@@ -62,3 +79,5 @@ def download() -> None:
         (TextCrossEncoder, RERANKER),
     ):
         _get(cls, name)
+    if settings.transcribe:
+        _whisper()

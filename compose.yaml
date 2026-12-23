@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
 
   web:
-    build: { context: ./web, args: { MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-50}" } }
+    build: { context: ./web, args: { MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-100}" } }
     ports: ["127.0.0.1:3000:3000"]
     depends_on: { api: { condition: service_healthy } }
     restart: unless-stopped

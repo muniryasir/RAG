@@ -23,20 +23,38 @@ An agency's files live in folders named `final_v3`. The photo is in one place, t
 
 - **Finds images by what they show.** Search for "teapot" and the photo named `DSC_0042.jpg` comes up, without anyone tagging it.
 - **Reads documents, including scans.** PDF, Word, Markdown and text. Pages without a text layer go through OCR.
+- **Finds the moment in a recording.** Speech in video and audio becomes a transcript with times, on your own computer. Search and answers open the recording at the right second.
 - **Writes a Markdown card for each file**, with a title, tags and a description. People can edit it, and the search follows the edit at once.
 - **Answers questions with sources.** Contracts are split by clause, so an answer can point to "2. Permitted Media" on page 1.
 - **Says when it doesn't know.** If no passage is relevant enough, it says so. The language model isn't even called.
 - **Keeps clients apart.** Each person can view or edit a whole client or a single project. The rule is part of every database query, so a hidden file can't leak through search, chat, previews or old conversations.
+- **Keeps every version.** A new version replaces the file and the old one can be restored. A contract that changed has to be confirmed again.
+- **Points out copies.** Adding a file that is already there says so, and each picture shows the ones that look like it.
+- **Shares a selection with a client.** A link shows chosen files to someone without an account. It ends by itself after 1 to 90 days, can be ended earlier, and stops working when its maker loses access. Before you make it, the app names the files that aren't licensed.
 - **Shows its work.** "How this was found" lists the passages it considered and the score of each one.
 
 ![Search results for "teapot"](docs/search.png)
+
+![A video with its transcript](docs/recording.png)
+
+## How well it finds things
+
+Measured on 56 questions about the demo files:
+
+| Search | Right passage first | In the first 3 |
+|---|---|---|
+| Keywords only | 45% | 71% |
+| Meaning only | 68% | 82% |
+| Both, merged and re-ranked | 87% | 95% |
+
+Of 10 questions that the files can't answer, 8 were stopped before any language model was asked. The [full report](docs/accuracy.md) also lists what still fails. It is a small library, so use the numbers to compare methods. The questions are in [`demo/questions.yaml`](demo/questions.yaml), and `python -m app.cli evaluate` runs them again.
 
 ## How it works
 
 ```mermaid
 flowchart LR
   subgraph Upload
-    F[File] --> X[Read text<br/>OCR for scans] --> P[Split by clause<br/>and heading] --> V[(PostgreSQL<br/>text, vectors)]
+    F[File] --> X[Read text<br/>OCR for scans<br/>speech to text] --> P[Split by clause<br/>and heading] --> V[(PostgreSQL<br/>text, vectors)]
     F --> I[Image vector] --> V
     X --> C[Markdown card] --> V
   end
@@ -51,7 +69,7 @@ flowchart LR
 | Part | Built with |
 |---|---|
 | Web app | Next.js, React, TypeScript, plain CSS |
-| API and file processing | Python, FastAPI, Tesseract, PDFium |
+| API and file processing | Python, FastAPI, Tesseract, PDFium, FFmpeg, Whisper |
 | Database, search and job queue | PostgreSQL with pgvector |
 | Search models, on the CPU | BGE small (text), CLIP (images), MiniLM (re-ranking), through ONNX |
 | Answers | Claude, OpenAI, any OpenAI-compatible server such as Ollama, or offline quotes |
@@ -76,7 +94,7 @@ docker compose up --build -d
 docker compose exec api python -m app.cli demo
 ```
 
-The second command loads the demo agency and prints four sign-ins with different access. Then open http://localhost:3000. The first start downloads the search models (about 0.8 GB).
+The second command loads the demo agency and prints four sign-ins with different access. Then open http://localhost:3000. The first start downloads the search models (about 0.9 GB).
 
 It works without any key: answers are then quotes from the files. For written answers, copy `.env.example` to `.env`, set `ANSWER_ENGINE` and a key, and run `docker compose up -d` again. When an engine is set, the passages that match a question, the text of new documents and small copies of new images are sent to it.
 
@@ -85,7 +103,7 @@ To start with an empty library instead, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` i
 <details>
 <summary>Without Docker</summary>
 
-You need Python 3.12 or newer, Node 22, [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html), and PostgreSQL 15 or newer with [pgvector](https://github.com/pgvector/pgvector#installation).
+You need Python 3.12 or newer, Node 22, [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html), [FFmpeg](https://ffmpeg.org/download.html), and PostgreSQL 15 or newer with [pgvector](https://github.com/pgvector/pgvector#installation).
 
 As a PostgreSQL superuser, make the database and turn on pgvector:
 
@@ -124,11 +142,12 @@ cd backend
 TEST_DATABASE_URL=postgresql://user:password@localhost/rightshelf_test python -m pytest
 ```
 
-They use a real database and the real search models. They cover the rights decisions and contract reading, who can open, change and find each file, admin routes, OCR, image search, card edits, sign-in limits, stopped and failed answers, and both language model APIs against a pretend server. The test database is wiped on each run and needs the `vector` extension.
+They use a real database and the real search models. They cover the rights decisions and contract reading, who can open, change and find each file, admin routes, OCR, speech to text, image search, card edits, versions, shared links, sign-in limits, stopped and failed answers, and both language model APIs against a pretend server. The test database is wiped on each run and needs the `vector` extension.
 
 ## Limits
 
 - Ten wrong passwords in 15 minutes block an account on browsers that haven't signed in to it before. Browsers that have are not affected.
 - Text search works best in English.
 - The rights check compares a plan with the recorded contracts. It isn't legal advice, and the automatic reading works on contracts in English.
+- Transcripts of speech often get names wrong. The model is small so that it runs on an ordinary computer. `WHISPER_MODEL` sets a larger one.
 - The built-in image recognition uses a fixed list of about 100 subjects. With a language model connected, cards get a proper description.

@@ -42,7 +42,7 @@ def _evidence(c, user: User, found: search.Found) -> list[dict]:
     hits = [h for h in found.hits if answerable and (h.relevant or h.score >= search.SUPPORTING)][:MAX_SOURCES]
     out = [
         {"asset_id": str(h.asset_id), "title": h.title, "kind": h.kind, "client": h.client, "page": h.page,
-         "heading": h.heading, "body": h.body, "why": "text", "source": h.source,
+         "heading": h.heading, "body": h.body, "why": "text", "at": h.at_seconds, "source": h.source,
          "sure": h.score >= search.RELEVANT}
         for h in hits
     ]  # fmt: skip

@@ -133,7 +133,9 @@ def link(c, client_id: UUID) -> None:
     ).fetchall()
     if not contracts:
         return
-    images = c.execute("SELECT id, title, filename FROM assets WHERE client_id = %s AND kind = 'image'", (client_id,)).fetchall()
+    images = c.execute(
+        "SELECT id, title, filename FROM assets WHERE client_id = %s AND kind IN ('image', 'video')", (client_id,)
+    ).fetchall()
     for doc in contracts:
         text = " ".join(_flat(s) for s in sentences(doc["body"]) if not _LEFT_OUT.search(s))
         quoted = {_plain(q) for q in re.findall(r"[“\"']([^“”\"']{3,120})[”\"']", text)}

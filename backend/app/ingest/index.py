@@ -29,6 +29,6 @@ def store(c, asset_id, source: str, chunks: list[Chunk], vectors: list) -> None:
     c.execute("DELETE FROM chunks WHERE asset_id = %s AND source = %s", (asset_id, source))
     with c.cursor() as cur:
         cur.executemany(
-            "INSERT INTO chunks (asset_id, source, ord, page, heading, body, embedding) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-            [(asset_id, source, i, ch.page, ch.heading, ch.body, v) for i, (ch, v) in enumerate(zip(chunks, vectors, strict=True))],
+            "INSERT INTO chunks (asset_id, source, ord, page, heading, body, embedding, at_seconds) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            [(asset_id, source, i, ch.page, ch.heading, ch.body, v, ch.at) for i, (ch, v) in enumerate(zip(chunks, vectors, strict=True))],
         )

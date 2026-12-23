@@ -169,7 +169,8 @@ def images_named(c, user: User, q: str, client_id: UUID | None) -> Named:
     see, p = visible(user)
     rows = c.execute(
         f"SELECT a.id, a.title, a.filename, a.tags, cl.name AS client FROM assets a JOIN clients cl ON cl.id = a.client_id"
-        f" WHERE a.kind = 'image' AND a.status = 'ready' AND {see} AND (%(cl)s::uuid IS NULL OR a.client_id = %(cl)s) ORDER BY a.title",
+        f" WHERE a.kind IN ('image', 'video')"
+        f" AND a.status = 'ready' AND {see} AND (%(cl)s::uuid IS NULL OR a.client_id = %(cl)s) ORDER BY a.title",
         {"cl": client_id, **p},
     ).fetchall()
     asks_for_picture = bool(_PICTURE.search(q))

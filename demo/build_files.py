@@ -1,12 +1,14 @@
 """Builds the demo documents and photos. Everybody and everything in them is invented.
 
-Needs reportlab and the public-domain photos in PHOTOS (see demo/README.md):
+Needs reportlab, FFmpeg, espeak-ng and the public-domain photos in PHOTOS (see demo/README.md):
     python demo/build_files.py path/to/original/photos
 """
 
 import io
 import random
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import docx
@@ -267,6 +269,41 @@ Present: Dana Whitlock (Gablewick), Marcus Rye, Leila Osei (Halden & Rye)
 """)
 
 
+def recordings() -> None:
+    """A slide show and a voice message, spoken by a synthetic voice (needs FFmpeg and espeak-ng)."""
+
+    def say(text: str, dest: Path, voice: str) -> None:
+        subprocess.run(["espeak-ng", "-v", voice, "-s", "140", "-w", str(dest), text], check=True)
+
+    def ffmpeg(*args) -> None:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+    with tempfile.TemporaryDirectory() as t:
+        tmp = Path(t)
+        say(
+            "Night Harbour. A smoked black tea for the end of a long day. Pour the water just off the boil, and wait four minutes."
+            " Night Harbour, new this autumn from Larkmere Tea.",
+            tmp / "tea.wav",
+            "en-gb",
+        )
+        slides = [OUT / "larkmere-tea" / f"{n}.jpg" for n in ("white-teapot", "silver-strainer", "yellow-cup")]
+        inputs = [x for s in slides for x in ("-loop", "1", "-t", "5", "-i", s)]
+        size = "scale=960:540:force_original_aspect_ratio=increase,crop=960:540,setsar=1,fps=24"
+        joined = ";".join(f"[{i}]{size}[v{i}]" for i in range(3)) + ";[v0][v1][v2]concat=n=3:v=1[v]"
+        video = ["-c:v", "libx264", "-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+        sound = ["-map", "3:a", "-c:a", "aac", "-b:a", "64k"]
+        out = OUT / "larkmere-tea/Night Harbour teaser rough cut.mp4"
+        ffmpeg(*inputs, "-i", tmp / "tea.wav", "-filter_complex", joined, "-map", "[v]", *video, *sound, out)
+        say(
+            "Hello, this is Priya from Skerrow Travel. Three things from this morning. First, the newsletter goes out on the ninth of"
+            " February, not the second. Second, please drop the word escape from the headline. Third, our budget for station posters"
+            " is now thirty thousand pounds. Thank you, goodbye.",
+            tmp / "call.wav",
+            "en-gb-x-rp",
+        )
+        ffmpeg("-i", tmp / "call.wav", "-b:a", "48k", OUT / "skerrow-travel/Voice message from Priya.mp3")
+
+
 def photos(source: Path) -> None:
     for name, number in PHOTOS.items():
         im = ImageOps.exif_transpose(Image.open(source / f"{number}.jpg")).convert("RGB")
@@ -281,3 +318,4 @@ if __name__ == "__main__":
     skerrow()
     larkmere()
     gablewick()
+    recordings()

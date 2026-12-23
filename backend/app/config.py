@@ -16,10 +16,12 @@ class Settings(BaseSettings):
 
     cookie_secure: bool = False
     session_days: int = 14
-    max_upload_mb: int = 50
+    max_upload_mb: int = 100
     max_pages: int = 300
     max_pixels: int = 80_000_000
     ocr_languages: str = "eng"
+    transcribe: bool = True  # turn speech in video and audio into text
+    whisper_model: str = "base"  # tiny, base, small or medium: slower and more accurate in that order
     run_worker: bool = True
 
     # Who writes the answers: "offline" (quotes the best passages), "anthropic" or "openai" (any compatible API).

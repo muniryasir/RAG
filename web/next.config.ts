@@ -9,7 +9,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   compress: false, // compression would hold back the answer while it is being written
   // Next holds request bodies to 10 MB unless told otherwise. A little above the API's own limit, which gives the message.
-  experimental: { proxyTimeout: 180_000, proxyClientMaxBodySize: `${Number(process.env.MAX_UPLOAD_MB ?? 50) + 5}mb` },
+  experimental: { proxyTimeout: 180_000, proxyClientMaxBodySize: `${Number(process.env.MAX_UPLOAD_MB ?? 100) + 5}mb` },
   rewrites: async () => [{ source: "/api/:path*", destination: `${api}/api/:path*` }],
   headers: async () => [
     {

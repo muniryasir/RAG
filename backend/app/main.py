@@ -11,7 +11,7 @@ from . import db
 from .auth import COOKIE, MIN_PASSWORD, hash_password, same_site, session_user
 from .config import settings
 from .ingest import worker
-from .routes import admin, library, rights, session, talk
+from .routes import admin, library, rights, session, shares, talk
 
 if settings.admin_password and len(settings.admin_password) < MIN_PASSWORD:
     sys.exit(f"ADMIN_PASSWORD needs at least {MIN_PASSWORD} characters. Change it in .env and start again.")
@@ -65,7 +65,7 @@ class CheckBodyFirst:
 
     async def problem(self, scope) -> tuple[int, str] | None:
         headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
-        upload = scope["path"] == "/api/assets"
+        upload = scope["path"] == "/api/assets" or (scope["path"].startswith("/api/assets/") and scope["path"].endswith("/versions"))
         length = headers.get("content-length", "")
         if "transfer-encoding" in headers and not length.isdigit():
             return 411, "The request needs a length."
@@ -87,7 +87,7 @@ app = FastAPI(
     redoc_url=None,
 )
 app.add_middleware(CheckBodyFirst)
-for r in (session.router, library.router, rights.router, talk.router, admin.router):
+for r in (session.router, library.router, rights.router, shares.router, talk.router, admin.router):
     app.include_router(r, prefix="/api")
 
 

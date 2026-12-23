@@ -10,6 +10,7 @@ tags: [teapot, ceramics]
 """
 
 import re
+from collections import Counter
 from functools import lru_cache
 
 import numpy as np
@@ -66,14 +67,20 @@ def clean_tags(tags) -> list[str]:
     return out[:20]
 
 
-def _two_lines(reply: str, first: str) -> tuple[str, list[str]]:
+def _seen_often(frames: list[list[str]]) -> list[str]:
+    """Subjects of a video, the most frequent first."""
+    count = Counter(t for f in frames for t in f)
+    return [t for t, n in count.most_common(5) if n >= max(1, len(frames) / 6)]
+
+
+def _two_lines(reply: str, first: str, more: list[str] | None = None) -> tuple[str, list[str]]:
     m = re.search(rf"{first}:\s*(.+?)(?:\n\s*TAGS:\s*(.*))?$", reply, re.S)
     if not m:
         return reply.strip()[:1200], []
-    return m[1].strip()[:1200], clean_tags((m[2] or "").rstrip("."))
+    return m[1].strip()[:1200], clean_tags([*(m[2] or "").rstrip(".").split(","), *(more or [])])
 
 
-def describe(kind: str, got: Extracted, vector: np.ndarray | None, preview: bytes | None) -> tuple[str, list[str]]:
+def describe(kind: str, got: Extracted, preview: bytes | None) -> tuple[str, list[str]]:
     """(text, tags) for a new card. Falls back to the local models if the answer engine is off or fails."""
     text = "\n\n".join(p.text for p in got.pages).strip()
     if kind == "image":
@@ -82,17 +89,22 @@ def describe(kind: str, got: Extracted, vector: np.ndarray | None, preview: byte
                 return _two_lines(engines.ask(DESCRIBE, "Describe this image.", preview), "DESCRIPTION")
             except engines.EngineError:
                 pass
-        tags = recognise(vector) if vector is not None else []
+        tags = recognise(got.views[0][1]) if got.views else []
         return (f"Recognised automatically: {', '.join(tags)}." if tags else "No description yet."), tags
+    seen = _seen_often([recognise(v, 3) for _, v in got.views])
+    if kind in ("video", "audio") and not text:
+        return (f"Recognised in the picture: {', '.join(seen)}. No speech was found." if seen else "No speech was found."), seen
     if not text:
         return "No readable text was found in this file.", []
     if engines.name() != "offline":
         try:
-            return _two_lines(engines.ask(SUMMARISE, f"<document>\n{text[:12000]}\n</document>"), "SUMMARY")
+            return _two_lines(engines.ask(SUMMARISE, f"<document>\n{text[:12000]}\n</document>"), "SUMMARY", seen)
         except engines.EngineError:
             pass
     words = re.sub(r"^#+\s*", "", re.sub(r"\s+", " ", text.replace("#", ""))).split()
-    return "Opens with: " + " ".join(words[:45]) + ("…" if len(words) > 45 else ""), []
+    start = "Starts with: " if kind != "document" else "Opens with: "
+    view = f"Recognised in the picture: {', '.join(seen)}. " if seen else ""
+    return view + start + " ".join(words[:45]) + ("…" if len(words) > 45 else ""), seen
 
 
 def _front(meta: dict) -> str:

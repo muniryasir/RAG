@@ -50,19 +50,21 @@ def process(asset: dict) -> None:
     got = extract.read(path, asset["kind"], asset["mime"])
     thumb = storage.preview(asset["storage_key"])
     has_preview = extract.make_preview(path, asset["mime"], thumb)
-    vector = models.embed_image(str(thumb)) if asset["kind"] == "image" else None
+    looks = None
+    if asset["kind"] == "image":
+        got.views, looks = [(None, models.embed_image(str(thumb)))], extract.fingerprint(thumb)
 
     card, tags = asset["card_md"], asset["tags"]
     if not asset["card_edited"]:  # never overwrite what a person wrote
-        about, found = cards.describe(asset["kind"], got, vector, thumb.read_bytes() if has_preview else None)
+        about, found = cards.describe(asset["kind"], got, thumb.read_bytes() if has_preview else None)
         tags = cards.clean_tags([*asset["tags"], *found])
         words = got.pages[0].text if asset["kind"] == "image" and got.pages else ""
         card = cards.write(asset, about, tags, words)
     card_chunks = index.card_chunks(card)
     card_vectors = index.embed(card_chunks, asset["title"])
-    doc_chunks = split(got.pages) if asset["kind"] == "document" else []
+    doc_chunks = split(got.pages) if asset["kind"] == "document" else got.spoken
     doc_vectors = index.embed(doc_chunks, asset["title"])
-    contract = store.draft(asset["title"], [vars(ch) for ch in doc_chunks])
+    contract = store.draft(asset["title"], [vars(ch) for ch in doc_chunks]) if asset["kind"] == "document" else None
 
     with conn() as c:
         # Skip if someone deleted the file while it was being read. Cards can't be edited until it is ready.
@@ -70,17 +72,18 @@ def process(asset: dict) -> None:
             return
         index.store(c, asset["id"], "document", doc_chunks, doc_vectors)
         index.store(c, asset["id"], "card", card_chunks, card_vectors)
-        if vector is not None:
-            c.execute(
-                "INSERT INTO image_vectors VALUES (%s, %s) ON CONFLICT (asset_id) DO UPDATE SET embedding = excluded.embedding",
-                (asset["id"], vector),
+        c.execute("DELETE FROM image_vectors WHERE asset_id = %s", (asset["id"],))
+        with c.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO image_vectors (asset_id, embedding, at_seconds) VALUES (%s, %s, %s)",
+                [(asset["id"], v, at) for at, v in got.views],
             )
         if asset["kind"] == "document":
             store.save_draft(c, asset["id"], contract)
         c.execute(
             "UPDATE assets SET status = 'ready', error = NULL, card_md = %s, tags = %s, width = %s, height = %s,"
-            " pages = %s, ocr_pages = %s, updated_at = now() WHERE id = %s",
-            (card, tags, got.width, got.height, got.page_count, sum(p.ocr for p in got.pages), asset["id"]),
+            " pages = %s, ocr_pages = %s, duration = %s, looks = %s, updated_at = now() WHERE id = %s",
+            (card, tags, got.width, got.height, got.page_count, sum(p.ocr for p in got.pages), got.duration, looks, asset["id"]),
         )
         store.link(c, c.execute("SELECT client_id FROM assets WHERE id = %s", (asset["id"],)).fetchone()["client_id"])
 

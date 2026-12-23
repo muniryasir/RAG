@@ -2,7 +2,8 @@
 
 python -m app.cli models                        download the search models
 python -m app.cli admin EMAIL NAME [PASSWORD]   add an admin, or reset one's password
-python -m app.cli demo                          add the demo agency (three clients, four people, 34 files)
+python -m app.cli evaluate [FILE]               measure the search on the demo files
+python -m app.cli demo                          add the demo agency (three clients, four people, 36 files)
 """
 
 import getpass
@@ -11,7 +12,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import db, models, storage
+from . import db, evaluate, models, storage
 from .auth import hash_password
 from .ingest import extract, worker
 
@@ -20,9 +21,9 @@ PROJECTS = {
     "Skerrow Travel": (
         "skerrow-travel",
         "Spring Coast Campaign",
-        ("bay-", "mountain-", "below-", "Photo licence", "Blue Fathom", "Spring"),
+        ("bay-", "mountain-", "below-", "Photo licence", "Blue Fathom", "Spring", "Voice"),
     ),
-    "Larkmere Tea": ("larkmere-tea", "Autumn Range 2026", ("white-", "green-", "silver-", "yellow-", "Product", "Autumn")),
+    "Larkmere Tea": ("larkmere-tea", "Autumn Range 2026", ("white-", "green-", "silver-", "yellow-", "Night", "Product", "Autumn")),
     "Gablewick Homes": (
         "gablewick-homes",
         "New Brochure",
@@ -127,6 +128,11 @@ def run(args: list[str]) -> None:
             sys.exit("Install Tesseract first: it reads the scanned files.")
         db.migrate()
         add_demo()
+    elif args[:1] == ["evaluate"] and len(args) < 3:
+        text = evaluate.report(evaluate.run(evaluate.load(DEMO.parent / "questions.yaml")))
+        if len(args) == 2:
+            Path(args[1]).write_text(text, "utf-8")
+        print(text)
     else:
         sys.exit(__doc__)
 

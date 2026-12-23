@@ -6,8 +6,6 @@ A contract clause that stays whole can be quoted and cited as "4. Territory", wh
 import re
 from dataclasses import dataclass
 
-from .extract import Page
-
 TARGET, MOST = 170, 240  # words
 _MD = re.compile(r"^#{1,6}\s+(.+?)\s*#*$")
 _CLAUSE = re.compile(r"^(\d{1,2}(?:\.\d{1,2})*)[.)]?\s+([A-Z].*)$")
@@ -15,10 +13,18 @@ _SUBCLAUSE = re.compile(r"^\d{1,2}\.\d{1,2}")
 
 
 @dataclass
+class Page:
+    number: int | None
+    text: str
+    ocr: bool = False
+
+
+@dataclass
 class Chunk:
     page: int | None
     heading: str | None
     body: str
+    at: float | None = None  # seconds, in a recording
 
 
 def _heading(line: str, before: str, after: str) -> str | None:

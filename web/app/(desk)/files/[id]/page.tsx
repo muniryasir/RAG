@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "../../layout";
 import { ContractRights, ImageRights } from "@/components/rights";
-import { api, day, fileSize, preview, type AssetDetail } from "@/lib/api";
+import { api, clock, day, fileSize, preview, type AssetDetail } from "@/lib/api";
 import { Markdown, cardBody } from "@/lib/markdown";
 
 export default function Page() {
@@ -13,7 +13,10 @@ export default function Page() {
 
 function File() {
   const { id } = useParams<{ id: string }>();
-  const wanted = Number(useSearchParams().get("page")) || 1;
+  const params = useSearchParams();
+  const wanted = Number(params.get("page")) || 1;
+  const at = Number(params.get("t")) || 0;
+  const player = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const { places, reload } = useDesk();
   const router = useRouter();
   const [a, setA] = useState<AssetDetail>();
@@ -70,6 +73,9 @@ function File() {
     });
   };
   const pdf = a.mime === "application/pdf";
+  const recording = a.kind === "video" || a.kind === "audio";
+  const seek = (t: number) => { if (player.current) { player.current.currentTime = t; void player.current.play(); } };
+  const source = `/api/assets/${id}/file?inline=true&v=${a.version}`;
 
   return (
     <div className="file">
@@ -77,8 +83,15 @@ function File() {
       <div className="view">
         {a.status === "ready" && (a.kind === "image" || pdf) ? (
           <a href={`/api/assets/${id}/file?inline=true${pdf ? `#page=${page}` : ""}`} target="_blank" rel="noreferrer" title="Open the original">
-            <img src={preview(id, `?size=large&page=${pdf ? page : 1}`)} alt={a.kind === "image" ? a.title : `Page ${page} of ${a.title}`} />
+            <img src={preview(id, `?size=large&page=${pdf ? page : 1}&v=${a.version}`)} alt={a.kind === "image" ? a.title : `Page ${page} of ${a.title}`} />
           </a>
+        ) : a.status === "ready" && recording ? (
+          <div className="player">
+            {a.kind === "video" ? <video ref={player} key={a.version} controls preload="metadata" src={source} poster={preview(id, `?v=${a.version}`)} onLoadedMetadata={(e) => { if (at) e.currentTarget.currentTime = at; }} />
+              : <audio ref={player} key={a.version} controls preload="metadata" src={source} onLoadedMetadata={(e) => { if (at) e.currentTarget.currentTime = at; }} />}
+            {a.passages.length > 0 ? <><h2>Transcript</h2><p className="hint">Written automatically. Names are often wrong.</p>
+              <ol className="transcript">{a.passages.map((p) => <li key={p.id}><button onClick={() => seek(p.at_seconds ?? 0)} aria-label={`Play from ${clock(p.at_seconds ?? 0)}`}>{clock(p.at_seconds ?? 0)}</button><p>{p.body}</p></li>)}</ol></> : <p className="hint">No speech was found.</p>}
+          </div>
         ) : waiting ? <p className="note">Reading this file. It will be searchable in a few seconds.</p>
           : a.status === "failed" ? <p className="note">{a.error}</p>
           : <article className="reading">{a.passages.map((p) => <section key={p.id}>{p.heading && <h3>{p.heading}</h3>}<Markdown text={p.body} /></section>)}</article>}
@@ -104,10 +117,12 @@ function File() {
             {a.can_edit && !waiting && a.card_md && <button onClick={() => setDraft(a.card_md)}>Edit card</button>}
           </>
         )}
-        {a.status === "ready" && (a.kind === "image" ? <ImageRights id={id} version={a.updated_at} /> : <ContractRights id={id} version={a.updated_at} canEdit={a.can_edit} />)}
+        {a.status === "ready" && (a.kind === "image" || a.kind === "video" ? <ImageRights id={id} version={a.updated_at} /> : a.kind === "audio" ? null : <ContractRights id={id} version={a.updated_at} canEdit={a.can_edit} />)}
         <dl className="facts">
           <dt>File</dt><dd><a href={`/api/assets/${id}/file`}>{a.filename}</a>, {fileSize(a.size)}</dd>
           {a.width && <><dt>Size</dt><dd>{a.width} × {a.height} pixels</dd></>}
+          {a.duration && <><dt>Length</dt><dd>{clock(a.duration)}</dd></>}
+          {a.alike.length > 0 && <><dt>Looks like</dt><dd>{a.alike.map((x, i) => <span key={x.id}>{i > 0 && ", "}<Link href={`/files/${x.id}`}>{x.title}</Link>{x.same ? " (the same file)" : ""}</span>)}</dd></>}
           {a.pages && <><dt>Pages</dt><dd>{a.pages}{a.ocr_pages > 0 && `, ${a.ocr_pages === a.pages ? "all" : a.ocr_pages} read from a scan`}</dd></>}
           <dt>Added</dt><dd>{day(a.created_at)}{a.uploaded_by && ` by ${a.uploaded_by}`}</dd>
           {a.can_edit && !waiting && (
@@ -122,10 +137,34 @@ function File() {
           )}
         </dl>
         {a.can_edit && !waiting && <div className="row"><button onClick={again} disabled={busy}>Read the file again</button><button className="danger" onClick={remove} disabled={busy}>Delete file</button></div>}
+        {!waiting && <Versions a={a} busy={busy} run={run} load={load} />}
         {pdf && a.passages.length > 0 && (
           <details><summary>Text found in this file</summary><div className="reading">{a.passages.map((p) => <section key={p.id}>{p.heading && <h3>{p.heading}</h3>}<Markdown text={p.body} /></section>)}</div></details>
         )}
       </div>
     </div>
+  );
+}
+
+function Versions({ a, busy, run, load }: { a: AssetDetail; busy: boolean; run: (what: () => Promise<unknown>) => Promise<boolean>; load: () => Promise<void> }) {
+  if (!a.can_edit && a.versions.length === 0) return null;
+  const add = (files: FileList | null) => {
+    if (!files?.[0]) return;
+    const body = new FormData();
+    body.set("file", files[0]);
+    void run(async () => { await api(`/assets/${a.id}/versions`, { body }); await load(); });
+  };
+  return (
+    <section className="rights" aria-labelledby="versions-title">
+      <h2 id="versions-title">Versions</h2>
+      <ul className="contracts">
+        <li><b>Version {a.version}</b><small>{a.filename}, now</small></li>
+        {a.versions.map((v) => (
+          <li key={v.version}><a href={`/api/assets/${a.id}/versions/${v.version}/file`}>Version {v.version}</a><small>{v.filename}, replaced {day(v.replaced_at)}{v.uploaded_by && `, added by ${v.uploaded_by}`}</small>
+            {a.can_edit && <button className="quiet" disabled={busy} onClick={() => run(async () => { await api(`/assets/${a.id}/versions/${v.version}/restore`, { method: "POST" }); await load(); })}>Bring back</button>}</li>
+        ))}
+      </ul>
+      {a.can_edit && <label className="button">Add a new version<input type="file" className="hidden" disabled={busy} onChange={(e) => { add(e.target.files); e.target.value = ""; }} /></label>}
+    </section>
   );
 }

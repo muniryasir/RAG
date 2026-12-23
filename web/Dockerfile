@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 ARG API_URL=http://api:8000
-ARG MAX_UPLOAD_MB=50
+ARG MAX_UPLOAD_MB=100
 ENV API_URL=$API_URL MAX_UPLOAD_MB=$MAX_UPLOAD_MB NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 

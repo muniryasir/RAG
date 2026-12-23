@@ -17,16 +17,18 @@ export const CHANNELS: Record<string, string> = {
   outdoor: "Billboards and posters", tv: "Television", cinema: "Cinema", radio: "Radio", editorial: "Editorial",
 };
 export type Asset = {
-  id: string; title: string; filename: string; kind: "image" | "document"; mime: string; size: number;
-  width: number | null; height: number | null; pages: number | null; ocr_pages: number; tags: string[];
+  id: string; title: string; filename: string; kind: "image" | "document" | "video" | "audio"; mime: string; size: number;
+  width: number | null; height: number | null; pages: number | null; duration: number | null; version: number; ocr_pages: number; tags: string[];
   status: "queued" | "processing" | "ready" | "failed"; error: string | null;
   client_id: string; project_id: string | null; client: string; project: string | null; created_at: string; updated_at: string;
   rights?: Mark | null;
   match?: { page: number | null; heading: string | null; body: string; source: string } | null; looks_like?: boolean;
 };
-export type Passage = { id: number; page: number | null; heading: string | null; body: string };
-export type AssetDetail = Asset & { card_md: string; card_edited: boolean; can_edit: boolean; passages: Passage[]; uploaded_by: string | null };
-export type Source = { n: number; asset_id: string; title: string; kind: string; client: string; page: number | null; heading: string | null; body: string; why: string };
+export type Passage = { id: number; page: number | null; heading: string | null; body: string; at_seconds: number | null };
+export type Version = { version: number; filename: string; size: number; replaced_at: string; uploaded_by: string | null };
+export type AssetDetail = Asset & {
+  versions: Version[]; alike: { id: string; title: string; client: string; same: boolean }[]; card_md: string; card_edited: boolean; can_edit: boolean; passages: Passage[]; uploaded_by: string | null };
+export type Source = { n: number; asset_id: string; title: string; kind: string; client: string; page: number | null; heading: string | null; body: string; why: string; source?: string; at?: number | null };
 export type Trace = {
   query: string; cutoff: number;
   passages: { asset_id: string; title: string; heading: string | null; page: number | null; source: string; meaning: number | null; keyword: number | null; score: number; relevant: boolean; text: string }[];
@@ -91,6 +93,11 @@ export const preview = (id: string, options = "") => `/api/assets/${id}/preview$
 
 export function fileSize(n: number) {
   return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+export function clock(seconds: number) {
+  const s = Math.floor(seconds);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(s >= 3600 ? 2 : 1, "0");
+  return `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${mm}:${String(s % 60).padStart(2, "0")}`;
 }
 export function day(iso: string) {
   return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });

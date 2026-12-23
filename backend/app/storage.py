@@ -1,6 +1,7 @@
 """Original files and their previews on disk. Names on disk never come from the user."""
 
 import hashlib
+import shutil
 import uuid
 from pathlib import Path
 from typing import BinaryIO
@@ -48,3 +49,9 @@ def delete(key: str) -> None:
     original(key).unlink(missing_ok=True)
     for p in preview(key).parent.glob(f"{key}-*"):
         p.unlink(missing_ok=True)
+
+
+def copy(key: str) -> str:
+    new = uuid.uuid4().hex
+    shutil.copyfile(original(key), original(new))
+    return new

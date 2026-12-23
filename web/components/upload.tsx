@@ -51,8 +51,8 @@ export function Upload({ client, project, onAdded }: { client?: string; project?
       body.set("client_id", c);
       if (p) body.set("project_id", p);
       try {
-        await api("/assets", { body });
-        set(i, { state: "added" });
+        const r = await api<{ same_as: { title: string }[] }>("/assets", { body });
+        set(i, { state: "added", error: r.same_as.length ? `Added. The same file is already here as “${r.same_as[0].title}”` : undefined });
       } catch (e) {
         set(i, { state: "failed", error: (e as Error).message });
       }
@@ -74,13 +74,13 @@ export function Upload({ client, project, onAdded }: { client?: string; project?
           </label>
           <label className={`drop ${over ? "over" : ""}`} onDragOver={() => setOver(true)} onDragLeave={() => setOver(false)}
             onDrop={(e) => { e.preventDefault(); setOver(false); void send(e.dataTransfer.files); }}>
-            <input ref={input} type="file" multiple disabled={busy} accept="image/jpeg,image/png,image/webp,image/gif,image/tiff,.pdf,.docx,.md,.txt,.csv" onChange={(e) => send(e.target.files)} />
+            <input ref={input} type="file" multiple disabled={busy} accept="image/jpeg,image/png,image/webp,image/gif,image/tiff,video/*,audio/*,.pdf,.docx,.md,.txt,.csv" onChange={(e) => send(e.target.files)} />
             <b>Drop files here, or choose them</b>
-            Images, PDF (scans too), Word, Markdown and text
+            Images, video, audio, PDF (scans too), Word, Markdown and text
           </label>
           {rows.length > 0 && (
             <ul className="sending" aria-live="polite">
-              {rows.map((r, i) => <li key={i} data-state={r.state}><span>{r.name}</span><span>{{ waiting: "Waiting", sending: "Sending…", added: "Added", failed: r.error }[r.state]}</span></li>)}
+              {rows.map((r, i) => <li key={i} data-state={r.state}><span>{r.name}</span><span>{{ waiting: "Waiting", sending: "Sending…", added: r.error ?? "Added", failed: r.error }[r.state]}</span></li>)}
             </ul>
           )}
           <button onClick={() => dialog.current?.close()} disabled={busy}>Done</button>

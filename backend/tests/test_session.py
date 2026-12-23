@@ -21,7 +21,7 @@ def test_nothing_works_signed_out(world):
     t = TestClient(app, headers=HEAD)
     for path, spec in app.openapi()["paths"].items():
         for method in spec:
-            if path in ("/api/login", "/api/logout", "/api/health"):
+            if path in ("/api/login", "/api/logout", "/api/health") or path.startswith("/api/share/"):
                 continue
             url = path.replace("{", "").replace("}", "")
             for name in ("asset_id", "conversation_id", "user_id", "client_id", "project_id"):

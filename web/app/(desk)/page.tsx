@@ -5,7 +5,8 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "./layout";
 import { MarkLine } from "@/components/rights";
 import { Upload } from "@/components/upload";
-import { api, preview, type Asset } from "@/lib/api";
+import { ShareBar } from "@/components/share";
+import { api, clock, preview, type Asset } from "@/lib/api";
 
 export default function Page() {
   return <Suspense><Files /></Suspense>;
@@ -24,6 +25,7 @@ function Files() {
   const query = params.toString();
   const q = params.get("q") ?? "";
   const latest = useRef(0);
+  const [picked, setPicked] = useState<Asset[] | null>(null); // null while not choosing files
 
   const go = useCallback((change: Record<string, string | null>) => {
     const next = new URLSearchParams(query);
@@ -85,7 +87,7 @@ function Files() {
         </form>
         <div className="bar">
           <div className="choice" role="group" aria-label="Kind of file">
-            {([[null, "Everything"], ["image", "Images"], ["document", "Documents"]] as const).map(([v, name]) => (
+            {([[null, "Everything"], ["image", "Images"], ["document", "Documents"], ["video", "Video"], ["audio", "Audio"]] as const).map(([v, name]) => (
               <button key={name} aria-pressed={kind === v} onClick={() => go({ kind: v })}>{name}</button>
             ))}
           </div>
@@ -93,17 +95,19 @@ function Files() {
           <p className="count" role="status">
             {result && !busy ? (q ? `${result.total} ${result.total === 1 ? "match" : "matches"} for “${q}”` : `${result.total} ${result.total === 1 ? "file" : "files"}`) : ""}
           </p>
+          {canAdd && <button className="add" aria-pressed={!!picked} onClick={() => setPicked(picked ? null : [])}>{picked ? "Stop choosing" : "Share files"}</button>}
           {canAdd && <Upload client={client?.id} project={project?.id} onAdded={() => { void load(); void reload(); }} />}
         </div>
+        {picked && <ShareBar picked={picked} clear={() => setPicked(null)} />}
         {error && <p className="error" role="alert">{error}</p>}
         {result?.items.length === 0 && (
           <div className="empty">
             {q ? <><h2>Nothing matches “{q}”</h2><p>Describe what the picture shows, or use a word from the document. {client && "You are searching one client only."}</p></>
               : places.length === 0 ? <><h2>No clients yet</h2><p>You can&apos;t open any client&apos;s files yet. An admin can give you access.</p></>
-              : <><h2>No files here yet</h2><p>{canAdd ? "Add images, PDFs, Word files or notes, and they become searchable in a few seconds." : "Files will show up here when your agency adds them."}</p></>}
+              : <><h2>No files here yet</h2><p>{canAdd ? "Add images, video, audio, PDFs, Word files or notes, and they become searchable in a few seconds." : "Files will show up here when your agency adds them."}</p></>}
           </div>
         )}
-        <Sheet items={result?.items ?? []} searching={!!q} />
+        <Sheet items={result?.items ?? []} searching={!!q} picked={picked} toggle={(a) => setPicked((p) => p && (p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : [...p, a]))} />
         {result && !q && result.items.length < result.total && <button className="more" disabled={busy} onClick={() => load(result.items.length)}>Show more</button>}
       </section>
     </div>
@@ -111,18 +115,21 @@ function Files() {
 }
 
 /** A contact sheet: rows of frames at their own proportions, with the caption on the film edge. */
-function Sheet({ items, searching }: { items: Asset[]; searching: boolean }) {
+function Sheet({ items, searching, picked, toggle }: { items: Asset[]; searching: boolean; picked: Asset[] | null; toggle: (a: Asset) => void }) {
   return (
     <ul className="sheet">
       {items.map((a, i) => {
-        const ratio = a.kind === "image" ? Math.min(2.2, Math.max(0.62, (a.width ?? 4) / (a.height ?? 3))) : 0.95;
+        const ratio = a.width ? Math.min(2.2, Math.max(0.62, a.width / (a.height ?? 1))) : a.kind === "audio" ? 1.3 : 0.95;
         const ready = a.status === "ready";
+        const chosen = !!picked?.some((x) => x.id === a.id);
         return (
-          <li key={a.id} style={{ "--r": ratio } as React.CSSProperties} className={a.kind}>
-            <Link href={`/files/${a.id}`}>
+          <li key={a.id} style={{ "--r": ratio } as React.CSSProperties} className={a.kind} data-chosen={chosen}>
+            {picked && <label className="pick"><input type="checkbox" checked={chosen} onChange={() => toggle(a)} /><span className="hidden">Choose {a.title}</span></label>}
+            <Link href={`/files/${a.id}`} onClick={(e) => { if (picked) { e.preventDefault(); toggle(a); } }}>
               <span className="frame">
-                {ready && (a.kind === "image" || a.mime === "application/pdf") ? <img src={preview(a.id)} alt="" loading="lazy" />
+                {ready && (a.kind === "image" || a.kind === "video" || a.mime === "application/pdf") ? <img src={preview(a.id)} alt="" loading="lazy" />
                   : <span className="paper">{a.status === "failed" ? "Couldn't be read" : ready ? a.title : "Reading…"}</span>}
+                {a.duration && <span className="length">{clock(a.duration)}</span>}
                 {searching && i === 0 && <svg className="ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 58C1 18 40 4 66 6c34 3 33 48 20 70C74 97 28 98 12 78 4 66 6 44 22 26" /></svg>}
               </span>
               <span className="edge"><b>{a.title}</b><small>{a.client}</small>{a.rights && ready && <MarkLine mark={a.rights} />}</span>

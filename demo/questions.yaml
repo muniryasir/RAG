@@ -1,0 +1,58 @@
+# Questions about the demo files, with the passage that answers each one. An empty answer means the files don't say.
+# "about: images" questions are answered by a picture.
+- {ask: "what fonts can i use", file: Skerrow brand guidelines, part: Typography}
+- {ask: "Which colour do we use for buttons?", file: Skerrow brand guidelines, part: Colour}
+- {ask: "how much space does the logo need around it", file: Skerrow brand guidelines, part: Logo}
+- {ask: "smallest logo size in print", file: Skerrow brand guidelines, part: Logo}
+- {ask: "how long can alt text be", file: Skerrow brand guidelines, part: Accessibility}
+- {ask: "are drone shots ok", file: Skerrow brand guidelines, part: Photography}
+- {ask: "which words should we avoid in copy for Skerrow", file: Skerrow brand guidelines, part: Our voice}
+- {ask: "when does the bay licence end", file: Photo licence SKR-014 Halvorsen, part: 4. Term}
+- {ask: "can we crop the bay photo", file: Photo licence SKR-014 Halvorsen, part: 6. Changes to the Images}
+- {ask: "what credit line does Halvorsen want", file: Photo licence SKR-014 Halvorsen, part: 5. Credit}
+- {ask: "fee for the coastal photos", file: Photo licence SKR-014 Halvorsen, part: 7. Fee}
+- {ask: "is the underwater photo ok for alcohol ads", file: Blue Fathom stock licence (signed scan), part: 5. Restrictions}
+- {ask: "until when can we use the stock image", file: Blue Fathom stock licence (signed scan), part: 4. Term}
+- {ask: "can we resell the stock image", file: Blue Fathom stock licence (signed scan), part: 5. Restrictions}
+- {ask: "who approves the final artwork", file: Spring coast campaign brief, part: Approvals}
+- {ask: "budget for television", file: Spring coast campaign brief, part: Channels and dates}
+- {ask: "who is the spring campaign for", file: Spring coast campaign brief, part: Audience}
+- {ask: "target for newsletter sign-ups", file: Spring coast campaign brief, part: Objective}
+- {ask: "when do the posters go up", file: Spring coast campaign brief, part: Channels and dates}
+- {ask: "how much did the photographer get paid for the tea photos", file: Product photography buyout LT-2026-03, part: 6. Fee}
+- {ask: "may retailers use the teapot photos", file: Product photography buyout LT-2026-03, part: 4. Transfer}
+- {ask: "can Quill show the pictures in a portfolio", file: Product photography buyout LT-2026-03, part: 5. Portfolio Use}
+- {ask: "which tea has oats", file: Autumn range copy and codes, part: Allergens}
+- {ask: "LT-219", file: Autumn range copy and codes, part: Products}
+- {ask: "caffeine in Garden Thyme", file: Autumn range copy and codes, part: Products}
+- {ask: "what can't we say about health on the packs", file: Autumn range copy and codes, part: Health claims}
+- {ask: "printer deadline for the cartons", file: Autumn range copy and codes, part: Printing}
+- {ask: "can I use the thistle picture in an ad", file: Editorial licence Bee on thistle, part: 2. Permitted Use}
+- {ask: "how many brochures are we printing", file: Kick-off meeting notes, part: Decisions}
+- {ask: "tagline for gablewick", file: Kick-off meeting notes, part: Decisions}
+- {ask: "who gets the printing quotes", file: Kick-off meeting notes, part: Next steps}
+- {ask: "do we have to hide the house number", file: Property release Blue door, part: 2. Privacy}
+- {ask: "Can I put the blue door on a billboard?", file: Property release Blue door, part: 4. Not Permitted}
+- {ask: "price for putting the red barn on bus sides", file: Show home photography agreement, part: 5. Out-of-home and broadcast}
+- {ask: "may we retouch cars out of the house photos", file: Show home photography agreement, part: 6. Editing}
+- {ask: "new date for the newsletter", file: Voice message from Priya}
+- {ask: "which word should go from the headline", file: Voice message from Priya}
+- {ask: "how should the smoked tea be brewed", file: Night Harbour teaser rough cut}
+- {ask: "a boat on the water", image: Harbour tug}
+- {ask: "Show me photos of a forest", image: Spring forest}
+- {ask: "red evening sky", image: Red dusk}
+- {ask: "snowy mountains", image: Glacier valley}
+- {ask: "city at night", image: City lights over water}
+- {ask: "a house with a thatched roof", image: Thatched cottage}
+- {ask: "bumblebee", image: Bee on thistle}
+- {ask: "white ceramic teapot", image: White teapot}
+- {ask: "who won the 1998 world cup"}
+- {ask: "what is our parental leave policy"}
+- {ask: "recipe for lasagne"}
+- {ask: "weather tomorrow in Leeds"}
+- {ask: "what is the wifi password"}
+- {ask: "who is the CEO of Larkmere Tea"}
+- {ask: "phone number of Gablewick Homes"}
+- {ask: "office opening hours"}
+- {ask: "how do I reset the coffee machine"}
+- {ask: "flight times to Oslo"}

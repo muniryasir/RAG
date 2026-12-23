@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useDesk } from "../layout";
-import { api, ask, preview, type Message, type Source, type Trace } from "@/lib/api";
+import { api, ask, clock, preview, type Message, type Source, type Trace } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 
 export default function Page() {
@@ -124,7 +124,7 @@ function Answer({ m, writing, lit, at, setLit, retry }: { m: Message; writing: b
   const used = new Set([...m.content.matchAll(/(?<!\\)\[(\d{1,2})\]/g)].map((x) => Number(x[1])));
   const cited = m.sources.filter((s) => used.has(s.n));
   const others = m.sources.length - cited.length;
-  const href = (s: Source) => `/files/${s.asset_id}${s.page ? `?page=${s.page}` : ""}`;
+  const href = (s: Source) => `/files/${s.asset_id}${s.page ? `?page=${s.page}` : s.at != null ? `?t=${Math.floor(s.at)}` : ""}`;
   return (
     <article className="answer">
       <div className="prose">
@@ -145,8 +145,8 @@ function Answer({ m, writing, lit, at, setLit, retry }: { m: Message; writing: b
             <li key={s.n} className={lit === `${at}-${s.n}` ? "lit" : ""}>
               <Link href={href(s)}>
                 <Thumb s={s} />
-                <span><b><i>{s.n}</i> {s.title}</b><small>{s.client}{s.page && `, page ${s.page}`}</small>
-                  {s.kind === "document" && <q>{s.heading && <b>{s.heading} </b>}{s.body.replace(/\s+/g, " ").slice(0, 180)}{s.body.length > 180 && "…"}</q>}</span>
+                <span><b><i>{s.n}</i> {s.title}</b><small>{s.client}{s.page && `, page ${s.page}`}{s.at != null && `, at ${clock(s.at)}`}</small>
+                  {s.source === "document" && s.body && <q>{s.heading && <b>{s.heading} </b>}{s.body.replace(/\s+/g, " ").slice(0, 180)}{s.body.length > 180 && "…"}</q>}</span>
               </Link>
             </li>
           ))}
@@ -159,6 +159,7 @@ function Answer({ m, writing, lit, at, setLit, retry }: { m: Message; writing: b
 
 function Thumb({ s }: { s: Source }) {
   const [gone, setGone] = useState(false);
+  if (s.kind === "audio") return <span className="paper sound">Audio</span>;
   return gone ? <span className="paper" /> : <img src={preview(s.asset_id, s.page && s.page > 1 ? `?page=${s.page}` : "")} alt="" onError={() => setGone(true)} />;
 }
 

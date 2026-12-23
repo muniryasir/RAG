@@ -15,6 +15,8 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
 from ..config import settings
+from . import media
+from .chunk import Page
 
 Image.MAX_IMAGE_PIXELS = settings.max_pixels
 warnings.simplefilter("ignore", Image.DecompressionBombWarning)  # sniff() checks the size itself
@@ -35,18 +37,14 @@ class Unreadable(Exception):
 
 
 @dataclass
-class Page:
-    number: int | None
-    text: str
-    ocr: bool = False
-
-
-@dataclass
 class Extracted:
     pages: list[Page] = field(default_factory=list)
     width: int | None = None
     height: int | None = None
     page_count: int | None = None
+    duration: float | None = None
+    spoken: list = field(default_factory=list)  # passages of a transcript
+    views: list = field(default_factory=list)  # (second or None, image vector)
 
 
 def sniff(path: Path, filename: str) -> tuple[str, str]:
@@ -76,11 +74,15 @@ def sniff(path: Path, filename: str) -> tuple[str, str]:
         raise Unreadable("That image has too many pixels.") from e
     except Exception:  # noqa: S110 - not an image, so try text
         pass
+    if media.looks_like_media(head) and (rec := media.probe(path)):
+        if rec.duration > media.MAX_HOURS * 3600:
+            raise Unreadable(f"Recordings can be up to {media.MAX_HOURS} hours long.")
+        return rec.kind, rec.mime
     if Path(filename).suffix.lower() in (".txt", ".md", ".markdown", ".csv") and (
         b"\0" not in head or head[:2] in (b"\xff\xfe", b"\xfe\xff")
     ):
         return "document", "text/plain"
-    raise Unreadable("This type isn't supported. Use images, PDF, Word (.docx), Markdown or text files.")
+    raise Unreadable("This type isn't supported. Use images, video, audio, PDF, Word (.docx), Markdown or text files.")
 
 
 def _tesseract(im: Image.Image) -> str:
@@ -251,7 +253,30 @@ def read_text(path: Path) -> Extracted:
     return Extracted([Page(None, text)])
 
 
+def read_recording(path: Path) -> Extracted:
+    rec = media.probe(path)
+    if not rec:
+        raise Unreadable("This recording is damaged.")
+    got = Extracted([], rec.width, rec.height, duration=rec.duration)
+    got.spoken = media.listen(path) if rec.has_sound else []
+    got.views = media.frames(path, rec.duration) if rec.kind == "video" else []
+    for ch in got.spoken:
+        ch.body = ch.body.replace("\0", "")
+    got.pages = [Page(None, " ".join(ch.body for ch in got.spoken))] if got.spoken else []
+    return got
+
+
+def fingerprint(path: Path) -> str:
+    """64 bits that stay almost the same when an image is resized, re-saved or slightly corrected (dHash)."""
+    with Image.open(path) as im:
+        small = ImageOps.exif_transpose(im).convert("L").resize((9, 8), Image.LANCZOS)
+    px = small.tobytes()
+    return "".join("1" if px[r * 9 + c] < px[r * 9 + c + 1] else "0" for r in range(8) for c in range(8))
+
+
 def read(path: Path, kind: str, mime: str) -> Extracted:
+    if kind in ("video", "audio"):
+        return read_recording(path)
     how = read_image if kind == "image" else {"application/pdf": read_pdf, DOCX: read_docx}.get(mime, read_text)
     got = how(path)
     for p in got.pages:
@@ -271,6 +296,9 @@ def make_preview(path: Path, mime: str, dest: Path, size: int = 900, page: int =
                 im = p.render(scale=size / max(p.get_size())).to_pil()
             finally:
                 pdf.close()
+    elif mime.startswith("video/"):
+        rec = media.probe(path)
+        return bool(rec) and page == 0 and media.frame(path, rec.duration * 0.1, dest, size)
     elif mime.startswith("image/"):
         with Image.open(path) as src:
             im = ImageOps.exif_transpose(src)

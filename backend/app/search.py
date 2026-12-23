@@ -44,6 +44,7 @@ class Hit:
     page: int | None
     heading: str | None
     body: str
+    at_seconds: float | None = None
     meaning_rank: int | None = None
     keyword_rank: int | None = None
     similarity: float | None = None
@@ -61,7 +62,7 @@ class Found:
     images: list[tuple[UUID, float]] = field(default_factory=list)  # (asset, similarity), best first
 
 
-_COLS = "ch.id AS chunk_id, a.id AS asset_id, a.title, a.kind, cl.name AS client, ch.source, ch.page, ch.heading, ch.body"
+_COLS = "ch.id AS chunk_id, a.id AS asset_id, a.title, a.kind, cl.name AS client, ch.source, ch.page, ch.heading, ch.body, ch.at_seconds"
 _FROM = "FROM chunks ch JOIN assets a ON a.id = ch.asset_id JOIN clients cl ON cl.id = a.client_id"
 
 
@@ -99,8 +100,8 @@ def find(c, user: User, query: str, filters: Filters | None = None) -> Found:
         return Found(hits)
     params["v"] = models.embed_for_images([f"a photo of {_picture(query)}"])[0]
     images = c.execute(
-        f"SELECT a.id, 1 - (iv.embedding <=> %(v)s) AS s FROM image_vectors iv JOIN assets a ON a.id = iv.asset_id"
-        f" WHERE {where} ORDER BY iv.embedding <=> %(v)s, a.id LIMIT 24",
+        f"SELECT a.id, max(1 - (iv.embedding <=> %(v)s)) AS s FROM image_vectors iv JOIN assets a ON a.id = iv.asset_id"
+        f" WHERE {where} GROUP BY a.id ORDER BY s DESC, a.id LIMIT 24",  # a video counts as its best frame
         params,
     ).fetchall()
     return Found(hits, [(r["id"], r["s"]) for r in images if r["s"] >= LOOKS_LIKE])

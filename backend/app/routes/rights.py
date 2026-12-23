@@ -33,7 +33,7 @@ def asset_rights(asset_id: UUID, user: User = Depends(current_user)):
     """For an image: its mark and the contracts behind it. For a document: what was read from it and its images."""
     with conn() as c:
         a = get_asset(c, user, asset_id)
-        if a["kind"] == "image":
+        if a["kind"] in ("image", "video"):
             licences, hidden = store.for_images(c, user, [asset_id])[asset_id]
             return {"status": check.status(licences, hidden), "licences": [_public(x) for x in licences], "hidden": hidden}
         lic = c.execute(
@@ -44,7 +44,8 @@ def asset_rights(asset_id: UUID, user: User = Depends(current_user)):
         images = c.execute(
             f"SELECT a.id, a.title, coalesce(la.linked, false) AS linked, coalesce(la.approved, false) AS approved FROM assets a"
             f" LEFT JOIN licence_assets la ON la.asset_id = a.id AND la.document_id = %(doc)s"
-            f" WHERE a.kind = 'image' AND a.client_id = %(cl)s AND {see} ORDER BY a.title",
+            f" WHERE a.kind IN ('image', 'video')"
+            f" AND a.client_id = %(cl)s AND {see} ORDER BY a.title",
             {"doc": asset_id, "cl": a["client_id"], **p},
         ).fetchall()
     return {
@@ -74,8 +75,8 @@ def check_use(asset_id: UUID, body: Plan, user: User = Depends(current_user)):
     where = _places(body.territory.split(",")) if body.territory else []
     with conn() as c:
         a = get_asset(c, user, asset_id)
-        if a["kind"] != "image":
-            raise HTTPException(422, "Only images can be checked.")
+        if a["kind"] not in ("image", "video"):
+            raise HTTPException(422, "Only images and videos can be checked.")
         licences, hidden = store.for_images(c, user, [asset_id])[asset_id]
     return check.check(licences, hidden, body.channel, where, body.start, body.end)
 
@@ -198,7 +199,7 @@ def set_link(document_id: UUID, body: Link, user: User = Depends(current_user)):
     with conn() as c:
         doc = _contract(c, user, document_id)
         image = get_asset(c, user, body.asset_id, "editor")
-        if image["kind"] != "image" or image["client_id"] != doc["client_id"]:
+        if image["kind"] not in ("image", "video") or image["client_id"] != doc["client_id"]:
             raise HTTPException(422, "Choose an image of the same client.")
         if not c.execute("SELECT 1 FROM licences WHERE document_id = %s AND NOT dismissed", (document_id,)).fetchone():
             raise HTTPException(404, "This document has no rights record.")
@@ -218,7 +219,8 @@ def overview(client_id: UUID | None = None, user: User = Depends(current_user)):
     with conn() as c:
         images = c.execute(
             f"SELECT a.id, a.title, a.width, a.height, cl.name AS client FROM assets a JOIN clients cl ON cl.id = a.client_id"
-            f" WHERE a.kind = 'image' AND a.status = 'ready' AND {see} AND (%(cl)s::uuid IS NULL OR a.client_id = %(cl)s) ORDER BY a.title",
+            f" WHERE a.kind IN ('image', 'video')"
+            f" AND a.status = 'ready' AND {see} AND (%(cl)s::uuid IS NULL OR a.client_id = %(cl)s) ORDER BY a.title",
             p,
         ).fetchall()
         known = store.for_images(c, user, [i["id"] for i in images])
