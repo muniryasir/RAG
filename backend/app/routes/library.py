@@ -200,6 +200,9 @@ def move(asset_id: UUID, body: Move, user: User = Depends(current_user)):
             "UPDATE assets SET client_id = %s, project_id = %s WHERE id = %s",
             (body.client_id, body.project_id, asset_id),
         )
+        if body.client_id != a["client_id"]:
+            c.execute("DELETE FROM licence_assets WHERE %s IN (document_id, asset_id)", (asset_id,))
+            store.link(c, body.client_id)
         if a["card_md"]:
             fresh = get_asset(c, user, asset_id)
             c.execute(

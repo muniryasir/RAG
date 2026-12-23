@@ -7,6 +7,7 @@ import pytest
 from conftest import FILES
 from test_access import ask
 
+from app import db
 from app.rights import check, places, question, reading, store
 
 BAY = "skerrow-travel/bay-from-the-ridge.jpg"
@@ -430,3 +431,137 @@ def test_typed_places_are_never_guessed(bay):
         assert t.put(f"/api/assets/{doc}/licence", json=body(t, doc, territories=[bad])).status_code == 422
         assert t.post(f"/api/assets/{image}/rights/check", json={"channel": "website", "territory": bad}).status_code == 422
     assert t.post(f"/api/assets/{image}/rights/check", json={"channel": "website", "territory": "UK, USA"}).json()["verdict"] != "yes"
+
+
+def use(text):
+    return read(("2. Permitted use", text)).channels
+
+
+@pytest.mark.parametrize(
+    "refused, text",
+    [
+        ("tv", "Website. Television is out of scope."),
+        ("tv radio", "Website. Television: n/a. Radio: nil."),
+        ("tv", "Website use is covered; for television contact the studio."),
+        ("print tv", "Website. Rates for print and television are listed in Schedule B."),
+        ("tv", "Website. TV rights can be purchased."),
+        ("print", "The image is licensed for web. Print is sold separately."),
+        ("cinema", "Website. Use in cinema would breach this licence."),
+        ("tv", "The Client may use the image on its website in place of the television still."),
+        ("tv cinema", "All media (excl. TV and cinema)."),
+        ("tv", "All media bar television."),
+        ("outdoor", "All media less outdoor."),
+        ("packaging", "All media, minus packaging."),
+        ("tv", "All media but television."),
+        ("website print", "The Client may use the image in all media within the travel sector."),
+        ("social", "The image may be used on the website for the full term and on social media for the first three months."),
+        ("social", "The image may be used on social media until the end of June 2026."),
+    ],
+)
+def test_a_mentioned_use_is_not_a_granted_one(refused, text):
+    got = use(text)
+    assert not [c for c in refused.split() if got[c] == "yes"], got
+
+
+@pytest.mark.parametrize(
+    "allowed, text",
+    [
+        ("website print", "The Client may use the Images on its website and in print, subject to the terms of this agreement."),
+        ("website social", "The Client may use the images on its website and social media for no additional fee."),
+        ("website tv packaging", "All media, without restriction."),
+        ("website", "The Client may not resell the image but may use it on its website."),
+        ("website email", "The licensee is entitled to use the picture on its website and in email newsletters."),
+        ("website", "The Client may use the images on its website provided that the photographer is credited."),
+        ("website print", "On payment of the fee, the Client may use the images on its website and in print."),
+        ("website social print", "Licensed Media: Website, Social Media, Print"),
+    ],
+)
+def test_usual_phrases_do_not_block_a_grant(allowed, text):
+    got = use(text)
+    assert all(got[c] == "yes" for c in allowed.split()), got
+
+
+@pytest.mark.parametrize(
+    "limit", ["for non-commercial purposes only", "in a single post", "up to 5,000 copies", "on its password-protected intranet website"]
+)
+def test_limits_on_a_granted_use_are_shown(limit):
+    assert limit in read(("2. Permitted use", f"The Client may use the image on its website {limit}.")).restrictions
+
+
+@pytest.mark.parametrize(
+    "text, wanted, result",
+    [
+        ("Worldwide, excluding the Middle East.", "Saudi Arabia", "no"),
+        ("Worldwide except South America.", "Brazil", "no"),
+        ("Worldwide excluding Scandinavia.", "Norway", "no"),
+        ("The United Kingdom excluding Scotland.", "Scotland", "no"),
+        ("The United Kingdom excluding Scotland.", "England", "yes"),
+        ("The United Kingdom excluding Scotland.", "United Kingdom", "ask"),
+        ("All of Europe with the exclusion of Germany.", "Germany", "no"),
+        ("England and Wales.", "United Kingdom", "ask"),
+        ("South Africa.", "Kenya", "no"),
+        ("South Africa.", "South Africa", "yes"),
+    ],
+)
+def test_regions_and_parts_of_countries(text, wanted, result):
+    r = read(("3. Territory", text))
+    assert places.covers(r.territories, r.excluded, wanted) == result, (r.territories, r.excluded)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Eastern Europe.", "Continental Europe.", "Southeast Asia.", "United States excluding California.", "Greater London, United Kingdom."],
+)
+def test_a_place_that_is_not_known_leaves_the_territory_open(text):
+    r = read(("3. Territory", text))
+    assert not r.territories and "set by hand" in r.restrictions
+
+
+def test_where_the_client_is_registered_is_not_the_territory():
+    r = read(
+        ("2. Permitted use", "The Licensee, a company registered in France, may use the image on its website."),
+        ("3. Territory", "United Kingdom."),
+    )
+    assert r.territories == ["United Kingdom"]
+
+
+def test_two_end_dates_are_not_one_term():
+    r = read(("4. Term", "The licence runs until 30 June 2026 for the website and until 31 December 2027 for social media."))
+    assert r.starts is None and r.ends is None
+    assert not read(("4. Term", "The licence is non-perpetual.")).perpetual
+
+
+def test_agreements_with_people_and_owners_are_releases():
+    for title, text in (
+        ("Talent agreement", "I, Anna Bell, allow the studio to use my likeness on its website."),
+        ("Appearance agreement", "The Talent permits the Producer to use the likeness in all media."),
+        ("Location agreement", "The Owner permits the Agency to use pictures of the house on the website."),
+        ("Photo release Anna", "Anna Bell releases the pictures for use in all media."),
+        ("Agreement", "This agreement is between two parties."),
+    ):
+        assert read(("2. Permitted use", text), title=title).kind == "release", title
+
+
+def test_open_dates_small_words_and_ads_in_questions():
+    today = date(2026, 12, 24)
+
+    def left(q):
+        return question.unclear(question.use(q, today), {"bay"})
+
+    for q in ("from January", "from January 2027 on", "starting in February", "from 1 January 2027", "in NZ", "in LA"):
+        assert left(f"Can we use the bay photo on the website {q}?"), q
+    for q in ("from 1 January 2027 to 1 March 2027", "from January to March", "right now", "from now on"):
+        assert not left(f"Can we use the bay photo on our new website {q}?"), q
+    assert question.use("Can we run the bay photo as an Instagram ad?", today).channels == ["online_ads", "social"]
+    assert question.use("Can we use the bay photo on our homepage?", today).channels == ["website"]
+
+
+def test_moving_a_contract_proposes_links_in_its_new_client(world, pair):
+    image, doc = pair
+    admin = world.sign_in("admin")
+    for client in (world.tea, world.sea):
+        for x in (image, doc):
+            assert admin.post(f"/api/assets/{x}/move", json={"client_id": str(client)}).status_code == 200
+        with db.conn() as c:
+            links = c.execute("SELECT approved FROM licence_assets WHERE document_id = %s AND asset_id = %s", (doc, image)).fetchall()
+        assert [x["approved"] for x in links] == [False]

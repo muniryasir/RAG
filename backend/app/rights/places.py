@@ -23,20 +23,49 @@ def _list(text: str) -> list[str]:
 
 
 # Region: the countries it covers.
+_UK = {"England", "Scotland", "Wales", "Northern Ireland"}
+_EUROPE_PARTS = {*_EUROPE, *_UK}
+_GULF = {"Saudi Arabia", "United Arab Emirates", "Qatar", "Kuwait", "Bahrain", "Oman"}
+_SOUTH = {
+    "Argentina",
+    "Bolivia",
+    "Brazil",
+    "Chile",
+    "Colombia",
+    "Ecuador",
+    "Guyana",
+    "Paraguay",
+    "Peru",
+    "Suriname",
+    "Uruguay",
+    "Venezuela",
+}
+_CENTRAL = {"Belize", "Costa Rica", "El Salvador", "Guatemala", "Honduras", "Nicaragua", "Panama"}
 REGIONS = {
+    "United Kingdom": _UK,
     "European Union": set(_EU),
-    "Europe": set(_EUROPE),
+    "Europe": _EUROPE_PARTS - {"United Kingdom"},
+    "Scandinavia": {"Denmark", "Norway", "Sweden"},
+    "Nordic countries": {"Denmark", "Norway", "Sweden", "Finland", "Iceland"},
+    "Benelux": {"Belgium", "Netherlands", "Luxembourg"},
+    "Middle East": {*_GULF, "Yemen", "Iraq", "Iran", "Israel", "Palestine", "Jordan", "Lebanon", "Syria", "Turkey", "Egypt"},
+    "Gulf states": _GULF,
+    "South America": _SOUTH,
+    "Central America": _CENTRAL,
     "North America": {"United States", "Canada", "Mexico"},
     "Asia": set(_list(_ASIA)),
     "Africa": set(_list(_AFRICA)),
     "Oceania": {"Australia", "New Zealand", "Fiji", "Papua New Guinea"},
 }
-COUNTRIES = sorted({*_EUROPE, *_list(_AMERICAS), *_list(_ASIA), *_list(_AFRICA), *REGIONS["Oceania"]})
+COUNTRIES = sorted({*_EUROPE, *_UK, *_list(_AMERICAS), *_list(_ASIA), *_list(_AFRICA), *REGIONS["Oceania"]})
 _ALIASES = {
     "Worldwide": r"world ?-?wide|the world|whole world|all (?:countries|territories)|global(?:ly)?|the universe",
     "United Kingdom": r"united kingdom|u\.k\.?|uk|great britain|britain",
     "United States": r"united states(?: of america)?|u\.s\.a?\.?|usa",  # "us" alone is usually a pronoun
-    "Ireland": r"(?:republic of )?(?<!northern )ireland",
+    "Ireland": r"(?:republic of )?ireland",
+    "Nordic countries": r"nordic(?: countries| region)?|the nordics",
+    "Gulf states": r"gulf states|gcc(?: countries)?|(?:the )?gulf region",
+    "Middle East": r"middle east(?:ern countries)?|mena",
     "European Union": r"european union|e\.u\.?|eu",
     "United Arab Emirates": r"united arab emirates|u\.a\.e\.?|uae",
     "Netherlands": r"netherlands|holland",
@@ -46,34 +75,60 @@ _ALIASES = {
     "Jordan": r"(?:in|kingdom of) jordan",
     "Chad": r"(?:in|republic of) chad",
     "Niger": r"niger",
-    "Guinea": r"(?<!new )(?:equatorial )?guinea",
+    "Guinea": r"(?<!new )(?<!equatorial )guinea",
 }
 _RX = {
     name: re.compile(rf"(?<![\w-])(?:{_ALIASES.get(name, re.escape(name))})(?!\w)", re.I)
-    for name in ["Worldwide", *REGIONS, *COUNTRIES]
+    for name in dict.fromkeys(["Worldwide", *sorted({*REGIONS, *COUNTRIES}, key=len, reverse=True)])
 }  # fmt: skip
-# Parts of a country. A right for one part isn't a right for the country, and the other way round is fine.
-_PART = re.compile(r"(?<!\w)(?:england|scotland|wales|northern ireland)(?!\w)", re.I)
+# "Eastern Europe" or "mainland China" is less than the name alone says, and nobody agrees on where it ends.
+_QUALIFIED = re.compile(
+    r"\b(?!South Africa\b|(?:North|South|Central) America\b|(?:North|South) Korea\b|North Macedonia\b|South Sudan\b|Northern Ireland\b|Central African Republic\b)"
+    r"(?:(?i:(?:north|south|east|west|central)(?:ern|east|west|eastern|western)?|south[- ]east|continental|mainland|parts? of|most of|latin|greater"
+    r"|sub-saharan))[- ]+(?=[A-Z])[\w ]+?\b(?=[,.;)]|$| and | or | but )|\bNew (?:England|Mexico|South Wales)\b"
+)
+_FILLER = set(
+    """the and or of in for to a an is are be may use used uses usage licence license licensed territory territories covers cover covered valid
+    within throughout only this these all any country countries region regions its as by client clients company agency images image photographs
+    photograph following limited rights right granted grant permitted applies apply available not other than except excluding exclusion with
+    exception outside including included inclusive online requires require needs need further separate additional agreement subject to so far whole entire on at which where also both can will shall it""".split()
+)
+
+
+def _scan(text: str) -> tuple[list[str], str]:
+    """(places in order, what is left). Long names go first, so "South Africa" isn't also "Africa"."""
+    text = text.replace("’", "'")
+    held: list[tuple[int, str]] = []
+
+    def hold(m: re.Match) -> str:
+        held.append((m.start(), m[0]))
+        return "\x00" * len(m[0])
+
+    text = _QUALIFIED.sub(hold, text)
+    found = []
+    for name, rx in [*_RX.items(), ("United States", re.compile(r"(?<![\w.])US(?!\w)"))]:
+        if m := rx.search(text):
+            found.append((m.start(), name))
+            text = rx.sub(lambda m: " " * len(m[0]), text)
+    for at, words in held:
+        text = text[:at] + words + text[at + len(words) :]
+    return list(dict.fromkeys(n for _, n in sorted(found))), text
 
 
 def find(text: str) -> list[str]:
     """Every country or region in a text, in the order they appear."""
-    text = text.replace("’", "'")
-    found = [(m.start(), n) for n, rx in _RX.items() if (m := rx.search(text))]
-    if re.search(r"(?<![\w.])US(?!\w)", text) and "United States" not in [n for _, n in found]:
-        found.append((re.search(r"(?<![\w.])US(?!\w)", text).start(), "United States"))
-    return [n for _, n in sorted(found)]
+    return _scan(text)[0]
 
 
 def strip(text: str) -> str:
-    """The text without the places in it."""
-    for rx in _RX.values():
-        text = rx.sub(" ", text)
-    return _PART.sub(" ", re.sub(r"(?<![\w.])US(?!\w)", " ", text))
+    """The text without the places in it. A place that is only partly known ("Eastern Europe") is left in."""
+    return _scan(text)[1]
 
 
-def part_of_uk(text: str) -> bool:
-    return bool(_PART.search(text))
+def unknown(clause: str) -> str:
+    """What a territory clause says beyond known places and filler words: a name or a limit that isn't understood."""
+    words = re.findall(r"[^\W\d_][\w'’-]*", strip(clause))
+    return " ".join(dict.fromkeys(w for w in words if w.lower() not in _FILLER))[:120]
 
 
 def exact(text: str) -> str | None:
@@ -81,8 +136,6 @@ def exact(text: str) -> str | None:
     text = re.sub(r"^the\s+", "", text.strip(), flags=re.I)
     if text.upper() == "US":
         return "United States"
-    if m := _PART.fullmatch(text):
-        return "United Kingdom" if m else None
     for name, rx in _RX.items():
         if name.lower() == text.lower() or rx.fullmatch(text):
             return name
@@ -92,7 +145,8 @@ def exact(text: str) -> str | None:
 def _spread(names) -> set[str]:
     out = set()
     for n in names:
-        out |= REGIONS.get(n, {n})
+        for x in REGIONS.get(n, {n}):
+            out |= REGIONS.get(x, {x})
     return out
 
 

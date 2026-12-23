@@ -26,7 +26,7 @@ CHANNELS = {
     "editorial": "Editorial",
 }
 _WORDS = {
-    "website": r"web ?sites?|web|online(?!,? (?:ads?|advert|advertis\w+|video))|property listings?|portals?|blog|landing pages?",
+    "website": r"web ?sites?|web|home ?pages?|online(?!,? (?:ads?|advert|advertis\w+|video))|property listings?|portals?|blog|landing pages?",
     "social": r"social(?: media)?(?: channels?| pages?)?|instagram|facebook|tiktok|linkedin|reels?",
     "email": r"e-?mails?|newsletters?",
     "online_ads": r"online (?:ads?|advertis\w+|video)|digital (?:ads?|advertis\w+)|paid social|display ads?|banner ads?|pre-?rolls?",
@@ -49,7 +49,10 @@ _DATE = re.compile(
     rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_M})\.?,?\s+(\d{{4}})|({_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})|(\d{{4}})-(\d\d)-(\d\d))\b",
     re.I,
 )
-_PERPETUAL = re.compile(r"\bperpetual|\bin perpetuity\b|\bno (?:end|expiry) date\b|\bunlimited (?:in )?(?:time|duration|period)\b", re.I)
+_PERPETUAL = re.compile(
+    r"(?<!non-)(?<!non )(?<!not )\bperpetual|\bin perpetuity\b|\bno (?:end|expiry) date\b|\bunlimited (?:in )?(?:time|duration|period)\b",
+    re.I,
+)
 _NO = re.compile(
     r"\bnot\b(?! limited| only)|\b(?:can|must|may|shall|will|do|does|is|are)n['’]t\b|\bcannot\b|\bno\b|\bnever\b|\bneither\b|\bnor\b"
     r"|\bexclud\w+|\bexcept\w*|\bprohibit\w*|\bforbid\w*|\bforbidden\b|\bother than\b|\bwithout\b(?! (?:\w+ )?limit)|\brefrain\w*|\bbarred\b|\bbanned\b"
@@ -58,17 +61,18 @@ _NO = re.compile(
     re.I,
 )
 _MAYBE = re.compile(
-    r"\b(?:further|additional|extra|separate|new|supplementary|another)\w* (?:\w+ )?(?:fees?|payments?|licen[cs]es?|agreements?|permission|terms?|charges?)\b"
+    r"\bin place of\b|\binstead of\b|\brather than\b|\b(?:further|additional|extra|separate|new|supplementary|another)\w* (?:\w+ )?(?:fees?|payments?|licen[cs]es?|agreements?|permission|terms?|charges?)\b"
     r"|\bfor a further\b|\bmay be (?:added|agreed|negotiated)\b|\bcan be added\b|\b(?:on|upon) (?:request|application|payment)\b|\bsubject to\b"
     r"|\bprior\b|\b(?:with|without|requires?|needs?|obtain\w*|written|after|seek\w*) (?:\w+ ){0,3}(?:consent|approval|permission)\b|\bmust be agreed\b|\bto be agreed\b|\bby (?:agreement|arrangement)\b|\bunless\b|\bprovided that\b"
-    r"|\bonly (?:if|after|when|once|with)\b|\bnegotia\w+|\bquot(?:e|ed|ation)\b|\boption(?:al|s)?\b|\bask\b|\bpending\b",
+    r"|\bonly (?:if|after|when|once|with)\b|\binstead of\b|\bin place of\b|\brather than\b|\bnegotia\w+|\bquot(?:e|ed|ation)\b|\boption(?:al|s)?\b|\bask\b|\bpending\b",
     re.I,
 )
 # A use is granted only by words that grant it, or by a plain list under a heading such as "Permitted use".
 _GRANT = re.compile(
-    r"\bmay (?:be used|use|publish|reproduce|display|appear|post|print)\b|\bcan (?:be used|use)\b|\bpermi(?:t|ts|tted|ssion)\b|\ballow(?:s|ed)?\b"
-    r"|\bgrant\w*\b|\blicen[cs]e[sd]? (?:\w+ ){0,6}(?:to|for|covers?|includes?)\b|\b(?:covers?|includes?|including)\b|\bright to\b|\bis cleared for\b"
-    r"|\bused? (?:on|in|for)\b|\breceives? a\b",
+    r"\bentitled to (?:use|publish|reproduce)\b|\b(?:may|can) (?:be (?:used|published|reproduced|displayed|shown|printed|posted)|use|publish|reproduce|display|post|print|show)\b"
+    r"|\b(?:is|are) (?:hereby )?(?:permitted|allowed|granted|covered|included|cleared|licen[cs]ed)\b|\bpermits?\b|\bgrants?\b|\b(?:give|gives|given)\b.*\bpermission\b"
+    r"|\breceives? a\b.*\blicen[cs]e\b|\blicen[cs]e (?:covers|includes)\b|\blicen[cs]ed for\b|\b(?:right|licen[cs]e|permission) to (?:use|publish|reproduce|display)\b"
+    r"|\b(?:agree|consent)s? (?:to|that)\b",
     re.I,
 )
 _GRANTING = re.compile(r"permitted|granted|licen[cs]e\b|licensed (?:use|media)|usage|\buse\b|\bmedia\b|buyout|scope|channels?", re.I)
@@ -83,13 +87,39 @@ _THEIRS = re.compile(
 )
 _FILE = re.compile(r"[\w-]+\.(?:jpe?g|png|tiff?|webp|gif|mp4|mov)\b", re.I)
 _CHANGED = re.compile(
-    r"\b(?:was|were|is|are|has been|have been)(?: hereby)? (?:terminated|cancel+ed|revoked|withdrawn|replaced|superseded|amended|varied)\b",
+    r"\b(?:was|were|is|are|has been|have been)(?: hereby)? (?:terminated|void|cancel+ed|revoked|withdrawn|replaced|superseded|amended|varied)\b",
     re.I,
 )
 # "is not a breach" allows rather than forbids, and "must be removed" is about afterwards. Neither says what may be used.
 _NEITHER = re.compile(
     r"\bnot (?:be )?(?:(?:a|an|in|deemed|considered|regarded as) )*(?:breach|infring|violat|prevent|affect)\w*|\b(?:remov\w+ from|take\w* down|deleted from)\b",
     re.I,
+)
+# Usual phrases that sound like a refusal or a condition and are neither.
+_HARMLESS = re.compile(
+    r"\b(?:for|during|throughout) the (?:full |whole |entire )?(?:term|duration)(?: of (?:this|the) (?:agreement|licen[cs]e|contract))?\b|"
+    r"\bsubject to the (?:terms|conditions|provisions)(?: and conditions)? (?:of|in|set out in) this (?:agreement|licen[cs]e|contract)\b"
+    r"|\b(?:without|for no|at no|with no) (?:any )?(?:further|additional|extra) (?:payments?|fees?|charges?|costs?)\b"
+    r"|,?\s*\bwithout (?:any )?(?:restrictions?|limitations?|limits?)\b|\bincluding,? (?:but not limited to|without limitation)\b|\bbut not limited to\b"
+    r"|,?\s*\bprovided that (?:the )?(?:photographer|licensor|library|artist) is credited\b"
+    r"|\b(?:up)?on (?:receipt of )?(?:full )?payment(?: of the (?:agreed )?(?:licen[cs]e )?fee)?(?: in full)?,?(?= the\b)",
+    re.I,
+)
+# A stretch of time attached to a use: that use has its own term.
+_SPAN = re.compile(
+    r"\b(?i:\d+|one|two|three|four|five|six|nine|ten|twelve|first|last)[- ](?:\w+ )?(?i:days?|weeks?|months?|years?|seasons?)\b"
+    r"|\b(?:January|February|March|April|June|July|August|September|October|November|December)\b"
+    r"|\b(?:in|until|till|from|since|during|of|by|end|early|mid|late)[ -]May\b|\bMay \d"
+)
+# Words that a plain grant is made of. Anything beyond them is a condition that people have to see.
+_KNOWN = set(
+    """a an all also and any anywhere are as entitled be by can channel channels client clients company company's cover covered covers designs display
+    displayed following for form forms format formats from full grant granted grants have having hereby illustration image images in included includes
+    including is it its licence license licensed licensee licensees licensor may media medium named now known later hereafter invented devised
+    developed of on only or organic other own owned page pages paid perpetual permission permitted photo photograph photographs photos picture
+    pictures platforms post posts publish published receives reproduce right rights royalty-free such that the their these this to under use used
+    uses usage via version web with work works worldwide exclusive non-exclusive nonexclusive above agency brand give gives given i my we our
+    allowed allow allows materials material client's licensee's printed regional national online video advertising advertisements adverts ads campaign campaigns out-of-home""".split()
 )
 _LATER = re.compile(
     r"[,;(]?\s*\b(?:renew\w*|extend\w*|extension|option\w*|with an? (?:right|option)|thereafter|and may be)\b.*", re.I | re.S
@@ -151,12 +181,13 @@ def is_contract(title: str, passages: list[dict]) -> bool:
 
 def sentences(body: str) -> list[str]:
     flat = re.sub(r"\n\s*\n", "\n", body)
-    parts = re.split(r"(?<!\b[A-Z]\.)(?<=[.;])\s+(?=[A-Z\d(\"“])|\n(?=\d+\.\d)", flat)
+    parts = re.split(r"(?<!\b[A-Z]\.)(?<!\bexcl\.)(?<=[.])\s+(?=[A-Za-z\d(\"“])|(?<=;)\s+|\n(?=\d+\.\d)", flat)
     return [" ".join(p.split()) for p in parts if p.strip() and not p.strip().startswith("Signed")]
 
 
 _BUT = re.compile(
-    r",?\s*\b(?:but not(?! limited)|but excluding|except(?: for)?|excluding|other than|not including|with the exception of|save for|apart from|but no)\b",
+    r"[,(]?\s*\b(?:but not(?! limited)|but excluding|except(?: for)?|excluding|excl\.?|other than|not including|with the (?:exception|exclusion) of|save for"
+    r"|apart from|but no|less|minus|bar|barring|but for)(?=\W)",
     re.I,
 )
 
@@ -164,7 +195,12 @@ _BUT = re.compile(
 def _parts(body: str) -> list[tuple[str, str]]:
     """(part, whole sentence). "All media except television" grants in its first part and denies in its second."""
     out = []
-    for s in sentences(body):
+    for s in sentences(_HARMLESS.sub(" ", body)):
+        if m := re.search(
+            r",?\s*\bbut (?=(?:it |they |the \w+ )?(?:may|can) (?!not))", s, re.I
+        ):  # "may not resell it but may use it on ..."
+            out += [(s[: m.start()], s), (s[m.end() :], s)]
+            continue
         m = _BUT.search(s)
         if m and m.start() > 8 and not _NO.search(s[: m.start()]):
             out += [(s[: m.start()], s), ("Not included: " + s[m.end() :].strip(), s)]
@@ -187,18 +223,44 @@ def _name(title: str, passages: list[dict]) -> str | None:
     return m[1].strip()[:120] if m else None
 
 
+def _leftover(s: str) -> str:
+    """What a sentence says beyond a plain grant of known uses in known places."""
+    text = _FILE.sub(" ", places.strip(_ALL_MEDIA.sub(" ", s)))
+    for rx in _CHANNEL.values():
+        text = rx.sub(" ", text)
+    words = re.findall(r"[^\W_][\w'’,.-]*", _DATE.sub(" ", text))
+    return " ".join(
+        w for w in words if (x := w.strip(".,'’-").lower().replace("’", "'")) and x not in _KNOWN and not re.fullmatch(r"\d[\d.]?", x)
+    )
+
+
 def _kind(title: str, passages: list[dict]) -> str:
-    """A release is the consent of an owner or a person shown. The title and opening say so, not a mention further down."""
-    opening = f"{title}. " + " ".join(f"{p['heading'] or ''} {p['body']}" for p in passages[:2])[:500]
-    licence = re.search(r"licen[cs]e (?:agreement|terms)|licen[cs]or|stock|photograph(?:y|er) (?:licen|agreement)|buyout", opening, re.I)
+    """A release is the consent of an owner or a person shown, and a yes needs a photographer's licence as well.
+
+    So a document counts as a licence only if its title or opening names one or its licensor.
+    """
+    opening = f"{title}. " + " ".join(f"{p['heading'] or ''} {p['body']}" for p in passages[:2])[:600]
+    if re.search(r"\b(?:release|consent|talent|appearance|model|location)\b(?!.{0,40}\blicen[cs]e agreement)", title, re.I):
+        return "release"
     consent = re.search(
-        r"\b(?:property|model|location|talent|artwork|personal|image) release\b|\bconsent form\b|\brelease form\b|\b(?:model|parental) consent\b"
-        r"|\bI (?:am the (?:owner|person|parent)|give|grant|consent|agree|hereby)\b",
+        r"\bI,? (?:[\w .,'’-]{0,60} )?(?:am the (?:owner|person|parent)|give|grant|consent|agree|allow|permit|authori[sz]e|hereby)\b"
+        r"|\bthe (?:owner|model|talent|artist['’]s estate) (?:permits|allows|grants|consents|agrees)\b",
         opening,
         re.I,
     )
-    named = re.search(r"\brelease\b|\bconsent\b", title, re.I)
-    return "release" if consent and (named or not licence) else "licence"
+    named = " ".join(p["heading"] or "" for p in passages[:2])
+    if re.search(
+        r"\b(?:property|model|location|talent|artwork|personal|image) release\b|\b(?:consent|release) form\b|\b(?:model|parental) consent\b",
+        named,
+        re.I,
+    ):
+        return "release"
+    licence = re.search(
+        r"licen[cs]e|licen[cs]or|buyout|usage rights|photograph(?:y|er) agreement|\bthe (?:photographer|library|illustrator|studio)\b",
+        opening,
+        re.I,
+    )
+    return "licence" if licence and not consent else "release"
 
 
 def _month_span(text: str) -> tuple[date, date] | None:
@@ -210,10 +272,21 @@ def _month_span(text: str) -> tuple[date, date] | None:
     return date(int(m[2]), _MONTH[m[1].lower()], 1), date(*last, calendar.monthrange(*last)[1])
 
 
+def _pair(s: str) -> bool:
+    """Whether the first two dates of a sentence are a start and an end, as in "from A to B" or "starts on A and ends on B"."""
+    a, b = list(_DATE.finditer(s))[:2]
+    before, between = s[: a.start()], s[a.end() : b.start()]
+    joined = re.fullmatch(r"\W*(?:to|until|till|through|up to|and)?\W*(?:and )?(?:the )?\W*", between, re.I) and between.strip()
+    ends = re.search(r"\b(?:ends?|ending|expir\w+|runs? until|until|terminates)\b", between, re.I) and len(between.split()) < 9
+    return bool((joined or ends) and not re.search(r"\b(?:until|till|ends?|expires?)\b", before, re.I))
+
+
 def _term(r: Reading, s: str, about: bool) -> bool:
     """Reads a start and an end from one sentence. True if it found something."""
     s = _LATER.sub("", s)  # an option to renew isn't part of the term
     found = dates(s)
+    if len(found) >= 2 and not _pair(s):
+        return False
     if len(found) >= 2 and not r.ends and (about or re.search(r"\b(?:term|licen[cs]e|permission|valid|runs?|from)\b", s, re.I)):
         if found[0] <= found[1]:
             r.starts, r.ends = found[0], found[1]
@@ -251,6 +324,12 @@ def read(title: str, passages: list[dict]) -> Reading:
     seen: set[str] = set()  # mentioned, but not in words that grant or refuse
     all_media = narrowed = False
     limits: list[str] = []
+    where: list[str] = []  # from a clause about the territory
+    left_out: list[str] = []
+    elsewhere: list[str] = []  # named in passing, used only when there is no such clause
+    elsewhere_out: list[str] = []
+    aside: dict[str, tuple[dict, str]] = {}
+    odd_places: list[str] = []
     doubt = ""  # set when the whole contract needs a person's judgement
     for p in passages:
         heading = p["heading"] or ""
@@ -283,15 +362,25 @@ def read(title: str, passages: list[dict]) -> Reading:
 
             negative, maybe = bool(_NO.search(s)), bool(_MAYBE.search(s))
             found = places.find(s)
-            if found and (about_place or re.search(r"licen[cs]|rights?\b|\buse|territor|permi", s, re.I)):
+            if about_place:
                 clause = " ".join(p["body"].split())  # the whole clause: exceptions often follow
-                if negative or maybe:  # "Ireland requires a further licence" leaves Ireland out for now
-                    r.excluded += [x for x in found if x not in r.excluded and x != "Worldwide"]
-                    keep("excluded", p, clause)
-                elif about_place or _GRANT.search(s) or "Worldwide" in found:
-                    if about_place or not r.territories:
-                        r.territories += [x for x in found if x not in r.territories]
-                        keep("territories", p, clause)
+                if not _NEITHER.search(s) and (rest := places.unknown(s.removeprefix("Not included: "))):
+                    odd_places.append(rest)
+                # "Ireland requires a further licence" leaves Ireland out for now.
+                target = left_out if negative or maybe else where
+                if not _NEITHER.search(s):
+                    target += [x for x in found if x not in target]
+                    if found:
+                        keep("excluded" if target is left_out else "territories", p, clause)
+            elif found and not re.search(
+                r"\b(?:registered|based|incorporated|established|located|resident|address|law|courts?)\b", s, re.I
+            ):
+                if negative or maybe:
+                    elsewhere_out += [x for x in found if x not in elsewhere_out and x != "Worldwide"]
+                    aside.setdefault("excluded", (p, whole))
+                elif _GRANT.search(s) or (grants and "Worldwide" in found):
+                    elsewhere += [x for x in found if x not in elsewhere]
+                    aside.setdefault("territories", (p, whole))
 
             if _NEITHER.search(s):
                 continue
@@ -318,18 +407,28 @@ def read(title: str, passages: list[dict]) -> Reading:
                 for c in named:
                     keep(f"channel:{c}", p, whole, replace=c not in no)
             elif named or broad:
-                if dates(s) and not about_term:
-                    ask |= named  # "television until June": this use has its own dates
+                rest = _leftover(s)
+                if _SPAN.search(s) or dates(s):
+                    ask |= set(CHANNELS) if broad else named  # "television until June": this use has its own term
                     limits.append(whole)
-                elif _GRANT.search(s) or (grants and not re.search(r"\bfee|£|\$|€|\binvoice", s)):
-                    all_media |= broad
+                    for c in named:
+                        keep(f"channel:{c}", p, whole)
+                elif (_GRANT.search(s) and not re.search(r"\bif\b|\bwhen\b|\bonce\b", s, re.I)) or (grants and not rest):
+                    if rest:
+                        limits.append(whole)  # "for non-commercial purposes", "up to 5,000 copies"
+                    if broad and rest:
+                        ask |= set(CHANNELS) - named
+                    all_media |= broad and not rest
                     yes |= named
                     narrowed |= bool(_ONLY.search(s))
                     keep("channels", p, whole)
                     for c in named:
                         keep(f"channel:{c}", p, whole)
                 else:
-                    seen |= named
+                    # Mentioned, but not in words that grant it: "Rates for television are in Schedule B".
+                    (ask if grants else seen).update(CHANNELS if broad else named)
+                    if grants:
+                        limits.append(whole)
                     for c in named:
                         keep(f"channel:{c}", p, whole)
             elif _ONLY.search(s) and grants:
@@ -354,6 +453,21 @@ def read(title: str, passages: list[dict]) -> Reading:
     if r.starts and r.ends and r.starts > r.ends:
         r.starts = r.ends = None
         r.evidence.pop("term", None)
+    if where or left_out or odd_places:
+        r.territories, r.excluded = where, left_out
+    else:
+        r.territories, r.excluded = elsewhere, elsewhere_out
+        for name, (p, quote) in aside.items():
+            keep(name, p, quote)
+    if odd_places:
+        limits.insert(0, f"The territory has words that weren't understood, so it has to be set by hand: {'; '.join(odd_places)}.")
+        r.territories, r.excluded = [], []
     r.territories = [x for x in r.territories if x not in r.excluded]
+    if any(
+        re.search(r"\bwhichever\b|\bas long as\b|\bterminat\w+|\bannual\b", p["body"], re.I)
+        for p in passages
+        if re.search(r"term|duration|period", p["heading"] or "", re.I)
+    ):
+        limits.append("The term has a condition. Read the term clause.")
     r.restrictions = "\n".join(dict.fromkeys(limits))[:4000]
     return r

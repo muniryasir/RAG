@@ -66,7 +66,7 @@ def answer(c, user: User, q: str, client_id: UUID | None) -> tuple[str, list[dic
     if not named.images:
         return None
     use = question.use(q)
-    clients = {w for i in named.images for w in question._words(i["client"])}
+    clients = {w for i in named.images for w in question._words(i["client"]) | set(i["client"].lower().split())}
     unclear = question.unclear(use, named.words | clients)
     known = store.for_images(c, user, [i["id"] for i in named.images])
     src = _Sources(c)

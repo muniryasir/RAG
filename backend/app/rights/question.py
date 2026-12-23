@@ -30,7 +30,7 @@ _OTHER = re.compile(
 _PICTURE = re.compile(r"\b(?:photo\w*|pictures?|images?|shots?|stills?|visuals?|licen[cs]es?|rights)\b", re.I)
 # Words that carry no condition. Anything else that isn't recognised makes the answer more careful.
 _PLAIN = set(
-    """a about ad ads advert advertise advertisement advertisements advertising adverts air allowed also am an and any are as
+    """a about air allowed also am an and any are as
     at be been broadcast by campaign campaign's campaigns can channel channels clearance cleared client client's
     clients company corporate could cover did do does ending ends expire expired expires expiring feature featured
     file files find for from front go going has have hello help hey hi how i if image images in into is it its just
@@ -39,8 +39,11 @@ _PLAIN = set(
     post posting posts print printed publish published publishing put ran right rights run running shall she shot
     shots should show showing shown social spot start starting still stills tell thanks that the their them then there
     these they this those till time to today tomorrow until up us use used uses using valid visual visuals want was we
-    what when where whether which will with would yes you your""".split()
+    what when where whether which will with would yes you your
+    new homepage currently now right good safe fine next already again actually really still go live thank hoping planning plan
+    team agency brand client-approved approved put up set ready happy cool alright""".split()
 )
+_ADS = re.compile(r"\b(?:ads?|advert\w*|sponsored|boost\w*|paid|promoted)\b", re.I)
 _SMALL = {"the", "and", "with", "from", "for", "our", "can", "you", "use", "photo", "photos", "picture", "pictures", "image", "images",
           "shot", "over", "below", "still", "are", "new", "client", "file", "any", "all", "not", "ads", "how", "what", "when"}  # fmt: skip
 
@@ -75,6 +78,14 @@ def _month(year: int, month: int) -> tuple[date, date]:
 
 _ONE_MONTH = rf"({_M})\.?(?:\s+(\d{{4}}))?"
 _UNTIL = r"(?:until|till|through|up to|to the end of|by the end of)"
+
+
+_OPEN = re.compile(
+    rf"\b(?:from|since|start(?:s|ing)?|beginning|commencing|after|as of)\s+"
+    rf"(?:(?:in|on|from|the)\s+)*(?:(?:early|mid|late|next)\s+)?(?:\d|(?:{_M})\b|next\b)"
+    r"|\bonwards?\b",
+    re.I,
+)
 
 
 def when(q: str, today: date) -> tuple[tuple[date, date] | None, str]:
@@ -116,12 +127,23 @@ def when(q: str, today: date) -> tuple[tuple[date, date] | None, str]:
 def use(q: str, today: date | None = None) -> Use:
     today = today or date.today()
     span, rest = when(q, today)
-    channels = sorted(channels_in(rest))
+    # "from January" says when it starts and not when it ends, so one month of it can't stand for the whole.
+    if (
+        span
+        and (m := _OPEN.search(q))
+        and not re.search(rf"\b{_UNTIL}\b|\bto\b\s+(?:\d|(?:{_M})\b)", q[m.end() :], re.I)
+        and len(dates(q)) < 2
+    ):
+        rest += " (no last day)"
+    channels = channels_in(rest)
+    if _ADS.search(rest) and "social" in channels:
+        channels |= {"online_ads"}  # an Instagram ad is advertising, whatever organic posts may do
+    if _ADS.search(rest) and channels:
+        rest = _ADS.sub(" ", rest)
+    channels = sorted(channels)
     where = places.find(rest)
     for rx in _CHANNEL.values():
         rest = rx.sub(" ", rest)
-    if places.part_of_uk(rest) and "United Kingdom" not in where:
-        where.append("United Kingdom")
     return Use(channels, where, *(span or (today, today)), span is not None, places.strip(rest))
 
 
@@ -135,7 +157,7 @@ def unclear(u: Use, known: set[str]) -> str:
     for w in re.findall(r"[^\W_][\w'’-]*", u.left):
         plain = w.lower().replace("’", "'")
         parts = _words(w)
-        if plain in _PLAIN or re.sub(r"'s$", "", plain) in _PLAIN or (parts and parts <= known) or (len(plain) < 3 and plain.isalpha()):
+        if plain in _PLAIN or re.sub(r"'s$", "", plain) in _PLAIN or plain in known or (parts and parts <= known):
             continue
         out.append(w)
     return " ".join(dict.fromkeys(out))[:120]
@@ -159,7 +181,7 @@ def images_named(c, user: User, q: str, client_id: UUID | None) -> Named:
             full.append((99, _words(r["filename"]) | hit, r))
         elif hit and hit == telling:
             full.append((len(_words(r["title"]) & words), _words(r["title"]) & words, r))
-        elif hit and asks_for_picture:
+        elif hit and (asks_for_picture or channels_in(q)):
             part.append((len(hit), hit, r))
         elif asks_for_picture and (hit := (_words(" ".join(r["tags"])) - _SMALL) & words):
             tagged.append((len(hit), hit, r))
