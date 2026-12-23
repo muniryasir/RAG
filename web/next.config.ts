@@ -8,7 +8,8 @@ const config: NextConfig = {
   outputFileTracingRoot: import.meta.dirname,
   poweredByHeader: false,
   compress: false, // compression would hold back the answer while it is being written
-  experimental: { proxyTimeout: 180_000 },
+  // Next holds request bodies to 10 MB unless told otherwise. The API sets the real limit (MAX_UPLOAD_MB).
+  experimental: { proxyTimeout: 180_000, proxyClientMaxBodySize: "2gb" },
   rewrites: async () => [{ source: "/api/:path*", destination: `${api}/api/:path*` }],
   headers: async () => [
     {
