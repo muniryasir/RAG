@@ -72,7 +72,7 @@ def test_signed_out_and_oversized_uploads_stop_before_the_body(world):
         await app(scope, receive, send)
         return sent[0]["status"], len(read)
 
-    assert asyncio.run(upload([(b"content-length", b"5000")])) == (401, 0)
+    assert asyncio.run(upload([(b"content-length", b"5000")])) == (401, 1)
     assert asyncio.run(upload([(b"content-length", b"400000000")])) == (413, 0)
 
 

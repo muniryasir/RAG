@@ -42,6 +42,7 @@ def me(user: auth.User = Depends(auth.current_user)):
         "name": user.name,
         "is_admin": user.is_admin,
         "engine": engines.label(),
+        "max_upload_mb": settings.max_upload_mb,
     }
 
 

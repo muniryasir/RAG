@@ -1,4 +1,4 @@
-export type Me = { id: string; email: string; name: string; is_admin: boolean; engine: string };
+export type Me = { id: string; email: string; name: string; is_admin: boolean; engine: string; max_upload_mb: number };
 export type Role = "viewer" | "editor" | null;
 export type Project = { id: string; name: string; role: Role; files: number };
 export type Place = { id: string; name: string; role: Role; files: number; projects: Project[] };

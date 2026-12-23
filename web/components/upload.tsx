@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 type Row = { name: string; state: "waiting" | "sending" | "added" | "failed"; error?: string };
 
 export function Upload({ client, project, onAdded }: { client?: string; project?: string; onAdded: () => void }) {
-  const { places } = useDesk();
+  const { me, places } = useDesk();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [where, setWhere] = useState("");
@@ -41,6 +41,10 @@ export function Upload({ client, project, onAdded }: { client?: string; project?
     setRows(list.map((f) => ({ name: f.name, state: "waiting" })));
     const set = (i: number, r: Partial<Row>) => setRows((old) => old.map((x, j) => (j === i ? { ...x, ...r } : x)));
     for (const [i, f] of list.entries()) {
+      if (f.size > me.max_upload_mb * 1024 * 1024) {
+        set(i, { state: "failed", error: `Larger than ${me.max_upload_mb} MB` });
+        continue;
+      }
       set(i, { state: "sending" });
       const body = new FormData();
       body.set("file", f);
