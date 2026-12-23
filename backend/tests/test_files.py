@@ -151,7 +151,7 @@ def test_smaller_scan_on_a_page_is_read(tmp_path):
 
     (tmp_path / "s.png").write_bytes(_page(FILES / "skerrow-travel/Blue Fathom stock licence (signed scan).pdf"))
     pdf = Canvas(str(tmp_path / "s.pdf"), pagesize=(595, 842))
-    pdf.beginForm("scan")
+    pdf.beginForm("scan", 0, 0, 5950, 8420)
     pdf.drawImage(str(tmp_path / "s.png"), 0, 0, 5950, 8420)
     pdf.endForm()
     pdf.scale(0.07, 0.07)

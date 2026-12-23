@@ -8,6 +8,6 @@ node_modules/
 .next/
 next-env.d.ts
 *.tsbuildinfo
-/data/
-/models/
+/data
+/models
 .DS_Store
