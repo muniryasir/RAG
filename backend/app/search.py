@@ -15,7 +15,7 @@ RRF_K = 60
 RELEVANT = 0.05  # re-ranker score (0 to 1) from which a passage counts as relevant
 SIMILAR = 0.64  # or this closeness in meaning: the re-ranker misses some short and loosely worded questions
 SUPPORTING = 0.005  # once one passage passes, others above this come along: a clause often lacks the asked words
-LOOKS_LIKE = 0.255  # CLIP similarity below which a photo doesn't show what was asked
+LOOKS_LIKE = 0.245  # CLIP similarity below which a photo doesn't show what was asked
 
 
 @dataclass
@@ -95,7 +95,9 @@ def find(c, user: User, query: str, filters: Filters | None = None) -> Found:
         h.score = 1 / (1 + math.exp(-s))
     hits.sort(key=lambda h: -h.score)
 
-    params["v"] = models.embed_for_images([_picture(query)])[0]
+    if _CODE.search(query):  # "LT-207" describes no picture, but the model would still match one
+        return Found(hits)
+    params["v"] = models.embed_for_images([f"a photo of {_picture(query)}"])[0]
     images = c.execute(
         f"SELECT a.id, 1 - (iv.embedding <=> %(v)s) AS s FROM image_vectors iv JOIN assets a ON a.id = iv.asset_id"
         f" WHERE {where} ORDER BY iv.embedding <=> %(v)s, a.id LIMIT 24",
@@ -104,6 +106,7 @@ def find(c, user: User, query: str, filters: Filters | None = None) -> Found:
     return Found(hits, [(r["id"], r["s"]) for r in images if r["s"] >= LOOKS_LIKE])
 
 
+_CODE = re.compile(r"\b[A-Za-z]{1,5}-?\d{2,}\b")
 _WRAPPING = re.compile(
     r"^(?:please\s+)?(?:(?:can|could) (?:you|i|we)\s+)?(?:show|find|give|get|see|list|do (?:you|we) have|have (?:you|we) got"
     r"|are there|is there)"

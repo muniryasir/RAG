@@ -146,6 +146,40 @@ def test_stamped_scan_is_still_read(world, tmp_path):
     assert r["ocr_pages"] == 1 and "31 May 2027" in text and "7F3A91C2" in text
 
 
+def test_smaller_scan_on_a_page_is_read(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    (tmp_path / "s.png").write_bytes(_page(FILES / "skerrow-travel/Blue Fathom stock licence (signed scan).pdf"))
+    pdf = Canvas(str(tmp_path / "s.pdf"), pagesize=(595, 842))
+    pdf.beginForm("scan")
+    pdf.drawImage(str(tmp_path / "s.png"), 0, 0, 5950, 8420)
+    pdf.endForm()
+    pdf.scale(0.07, 0.07)
+    pdf.doForm("scan")
+    pdf.scale(1 / 0.07, 1 / 0.07)
+    pdf.drawString(20, 820, "Envelope ID: 7F3A91C2-55D0-4B1E-9C77-02AB1184E9D0 completed")
+    pdf.save()
+    page = extract.read_pdf(tmp_path / "s.pdf").pages[0]
+    assert page.ocr and "31 May 2027" in page.text and "7F3A91C2" in page.text
+
+
+def test_word_text_boxes_nested_tables_and_deleted_rows(tmp_path):
+    import docx
+    from docx.oxml import OxmlElement, parse_xml
+
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    d = docx.Document()
+    box = "<w:txbxContent><w:p><w:r><w:t>Signed by Ann</w:t></w:r></w:p><w:p><w:r><w:t>Fee 500</w:t></w:r></w:p></w:txbxContent>"
+    d.add_paragraph("Body.")._p.append(parse_xml(f"<w:r {ns}><w:pict>{box}</w:pict></w:r>"))
+    t = d.add_table(rows=2, cols=1)
+    t.cell(0, 0).add_table(rows=1, cols=1).cell(0, 0).text = "inner"
+    t.cell(1, 0).text = "struck out"
+    t.rows[1]._tr.get_or_add_trPr().append(OxmlElement("w:del"))
+    d.save(tmp_path / "c.docx")
+    text = extract.read_docx(tmp_path / "c.docx").pages[0].text
+    assert "Body.\nSigned by Ann\nFee 500" in text and text.count("inner") == 1 and "struck out" not in text
+
+
 def _page(pdf):
     import pypdfium2
 

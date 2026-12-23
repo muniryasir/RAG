@@ -1,6 +1,5 @@
 import sys
 from contextlib import asynccontextmanager
-from http.cookies import CookieError, SimpleCookie
 
 import anyio
 import psycopg
@@ -73,11 +72,8 @@ class CheckBodyFirst:
         if length.isdigit() and int(length) > (settings.max_upload_mb + 1 if upload else 1) * 1024 * 1024:
             return 413, f"That file is larger than {settings.max_upload_mb} MB." if upload else "That is too long."
         if upload:
-            try:
-                cookie = SimpleCookie(headers.get("cookie", "")).get(COOKIE)
-            except CookieError:
-                cookie = None
-            if not await run_in_threadpool(session_user, cookie and cookie.value):
+            token = Request(scope).cookies.get(COOKIE)  # reads past cookies of other sites on the same host
+            if not await run_in_threadpool(session_user, token):
                 return 401, "Sign in first."
         return None
 

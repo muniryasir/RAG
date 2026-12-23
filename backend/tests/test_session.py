@@ -76,6 +76,14 @@ def test_signed_out_and_oversized_uploads_stop_before_the_body(world):
     assert asyncio.run(upload([(b"content-length", b"400000000")])) == (413, 0)
 
 
+def test_cookies_of_other_apps_do_not_block_uploads(world):
+    t = world.sign_in("sea_editor")
+    cookie = 'prefs={"theme":"dark"}; a b=1; rightshelf_session=' + t.cookies["rightshelf_session"]
+    t.cookies.clear()
+    r = t.post("/api/assets", files={"file": ("n.md", b"hello there")}, data={"client_id": str(world.sea)}, headers={"cookie": cookie})
+    assert r.status_code == 201, r.text
+
+
 def test_disabling_someone_signs_them_out(world):
     t, admin = world.sign_in("sea_editor"), world.sign_in("admin")
     assert admin.patch(f"/api/admin/users/{world.users['sea_editor']}", json={"disabled": True}).status_code == 200

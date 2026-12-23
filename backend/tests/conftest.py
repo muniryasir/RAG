@@ -27,7 +27,8 @@ PASSWORD = "correct horse battery"
 def database():
     assert "test" in settings.database_url, "Tests wipe their database, so its name must contain 'test'."
     with psycopg.connect(settings.database_url, autocommit=True) as c:
-        c.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        for (name,) in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall():
+            c.execute(psycopg.sql.SQL("DROP TABLE {} CASCADE").format(psycopg.sql.Identifier(name)))
     db.migrate()
     yield
     db.close()

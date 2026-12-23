@@ -211,12 +211,14 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
         for piece in [ruling[0]] if ruling else _write(question, query, past, sources):
             text += piece
             yield {"type": "text", "text": piece}
+        if not text.strip():
+            raise engines.EngineError("The answer engine sent an empty reply. Try again.")
         state = "done"
     except engines.EngineError as e:
         state = "failed"
         yield {"type": "error", "message": str(e)}
     finally:
-        if text:
+        if text.strip():
             text, used = check_citations(text, sources)
             unsupported = bool(sources) and not used and not text.startswith(NOT_FOUND)
             with conn() as c:

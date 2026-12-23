@@ -108,6 +108,14 @@ def test_answer_is_streamed_and_bad_citations_are_removed(world, llm, monkeypatc
     assert "marmalade" in sent and "Question: What is the launch code word?" in sent
 
 
+def test_an_empty_reply_is_an_error(world, llm, monkeypatch):
+    world.add("sea.md", NOTE)
+    monkeypatch.setattr(settings, "answer_engine", "openai")
+    llm.reply = ""
+    out = ask(world.sign_in("sea_viewer"), "What is the launch code word?")
+    assert out[-1]["type"] == "error" and "empty" in out[-1]["message"]
+
+
 def test_the_model_is_not_called_without_evidence(world, llm, monkeypatch):
     world.add("sea.md", NOTE)
     monkeypatch.setattr(settings, "answer_engine", "anthropic")

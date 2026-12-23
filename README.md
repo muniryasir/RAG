@@ -128,6 +128,7 @@ They use a real database and the real search models. They cover the rights decis
 
 ## Limits
 
+- Ten wrong passwords in 15 minutes block an account on browsers that haven't signed in to it before. Browsers that have are not affected.
 - Text search works best in English.
 - The rights check compares a plan with the recorded contracts. It isn't legal advice, and the automatic reading works on contracts in English.
 - The built-in image recognition uses a fixed list of about 100 subjects. With a language model connected, cards get a proper description.

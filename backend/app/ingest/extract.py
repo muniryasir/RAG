@@ -124,13 +124,18 @@ STAMP = 600  # letters. A scan can carry this much real text, such as a signatur
 
 
 def _is_picture(page) -> bool:
-    """Whether images cover most of a PDF page, as they do on a scan."""
+    """Whether images cover enough of a PDF page to hold text, as on a scan."""
     width, height = page.get_size()
-    covered = 0.0
-    for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=3):
-        left, bottom, right, top = obj.get_bounds()
-        covered += max(0, min(right, width) - max(left, 0)) * max(0, min(top, height) - max(bottom, 0))
-    return covered > 0.5 * width * height
+    covered, top, counted = 0.0, None, False
+    for obj in page.get_objects(max_depth=4):
+        if obj.level == 0:
+            top, counted = obj, False
+        if obj.type == pdfium.raw.FPDF_PAGEOBJ_IMAGE and not counted:
+            # An image inside a form is measured before scaling, so take the form's own place on the page.
+            left, bottom, right, upper = top.get_bounds()
+            covered += max(0, min(right, width) - max(left, 0)) * max(0, min(upper, height) - max(bottom, 0))
+            counted = True
+    return covered > 0.15 * width * height
 
 
 def read_pdf(path: Path) -> Extracted:
@@ -183,7 +188,19 @@ def _word_text(el) -> str:
         return " " if el.tag == _W + "tab" else "\n"
     if el.tag == _W + "noBreakHyphen":
         return "-"
+    if el.tag == _W + "txbxContent":  # a text box inside the paragraph
+        return "\n" + "\n".join(_word_text(p) for p in el) + "\n"
     return "".join(_word_text(child) for child in el if isinstance(child.tag, str) and child.tag != _W + "pPr")
+
+
+def _word_cells(el, tag: str):
+    """The rows of a table or the cells of a row, without those of tables inside it."""
+    for child in el:
+        if child.tag == _W + tag:
+            if child.find(f"{_W}trPr/{_W}del") is None:
+                yield child
+        elif child.tag in (_W + "sdt", _W + "sdtContent", _W + "ins", _W + "customXml"):
+            yield from _word_cells(child, tag)
 
 
 def _word_blocks(parent, styles: dict[str, str]):
@@ -197,8 +214,8 @@ def _word_blocks(parent, styles: dict[str, str]):
                 yield f"{'#' * int(m[1])} {t}" if m else f"# {t}" if name.lower() == "title" else t
         elif el.tag == _W + "tbl":
             rows = []
-            for row in el.iter(_W + "tr"):
-                cells = [" ".join(" ".join(_word_text(p) for p in cell.iter(_W + "p")).split()) for cell in row.iter(_W + "tc")]
+            for row in _word_cells(el, "tr"):
+                cells = [" ".join(" ".join(_word_blocks(cell, {})).split()) for cell in _word_cells(row, "tc")]
                 rows.append(" | ".join(cells))
             yield "\n".join(rows)
         elif el.tag in (_W + "sdt", _W + "sdtContent", _W + "ins", _W + "customXml"):
