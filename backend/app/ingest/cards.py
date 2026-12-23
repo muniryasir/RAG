@@ -119,14 +119,23 @@ class BadCard(Exception):
     pass
 
 
+class _Plain(yaml.SafeLoader):
+    """YAML without references. A few lines of them can unfold into gigabytes."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("references aren't allowed")
+        return super().compose_node(parent, index)
+
+
 def parse(card: str) -> tuple[dict, str]:
     """(front matter, body)."""
     m = re.match(r"^---\s*\n(.*?)\n---\s*(?:\n|$)(.*)$", card.replace("\r\n", "\n").lstrip("\ufeff\n"), re.S)
     if not m:
         raise BadCard("Keep the block between the two --- lines at the top of the card.")
     try:
-        meta = yaml.safe_load(m[1])
-    except yaml.YAMLError as e:
+        meta = yaml.load(m[1], _Plain)  # noqa: S506 - _Plain is a SafeLoader
+    except (yaml.YAMLError, RecursionError, ValueError) as e:
         line = f" (line {e.problem_mark.line + 2})" if getattr(e, "problem_mark", None) else ""
         raise BadCard(f"The block at the top of the card isn't valid YAML{line}.") from e
     if not isinstance(meta, dict):
@@ -137,7 +146,8 @@ def parse(card: str) -> tuple[dict, str]:
 def edited(asset: dict, card: str) -> tuple[str, str, list[str]]:
     """Checks a person's edit. They may change the title, tags and text; the other fields follow the database."""
     meta, body = parse(card)
-    title = str(meta.get("title") or "").strip()[:200]
+    title = meta.get("title")
+    title = "" if isinstance(title, dict | list) or title is None else " ".join(str(title).split())[:200]
     if not title:
         raise BadCard("The card needs a title.")
     tags = clean_tags(meta.get("tags"))

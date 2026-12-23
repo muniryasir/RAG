@@ -125,4 +125,114 @@ def test_card_tags_and_yaml_round_trip():
     assert cards.clean_tags("Sea,  sea , Blue  Sky,") == ["sea", "blue sky"]
     meta, body = cards.parse("---\r\ntitle: 'A: b'\r\n---\r\nHi")
     assert meta["title"] == "A: b" and body == "Hi"
-    assert extract.IMAGE_TYPES and search.RELEVANT > search.SUPPORTING
+    assert search._picture("Show me photos with water in them") == "water" and search._picture("Do you have a flower?") == "a flower"
+
+
+def test_stamped_scan_is_still_read(world, tmp_path):
+    """An e-signature adds a line of real text to a scan. That must not hide the scanned contract."""
+    from reportlab.pdfgen.canvas import Canvas
+
+    scan = Image.new("RGB", (1240, 1754), "white")
+    scan.paste(Image.open(io.BytesIO(_page(FILES / "skerrow-travel/Blue Fathom stock licence (signed scan).pdf"))).resize((1240, 1754)))
+    scan.save(tmp_path / "s.png")
+    pdf = Canvas(str(tmp_path / "s.pdf"), pagesize=(595, 842))
+    pdf.drawImage(str(tmp_path / "s.png"), 0, 0, 595, 842)
+    pdf.setFontSize(6)
+    pdf.drawString(20, 830, "DocuSign Envelope ID: 7F3A91C2-55D0-4B1E-9C77-02AB1184E9D0 completed on 3 June 2025")
+    pdf.save()
+    a = world.add("stamped.pdf", (tmp_path / "s.pdf").read_bytes())
+    r = world.sign_in("admin").get(f"/api/assets/{a}").json()
+    text = " ".join(p["body"] for p in r["passages"])
+    assert r["ocr_pages"] == 1 and "31 May 2027" in text and "7F3A91C2" in text
+
+
+def _page(pdf):
+    import pypdfium2
+
+    out = io.BytesIO()
+    pypdfium2.PdfDocument(pdf)[0].render(scale=2.2).to_pil().save(out, "PNG")
+    return out.getvalue()
+
+
+def test_word_insertions_content_controls_and_headers_are_read(tmp_path):
+    import docx
+    from docx.oxml import parse_xml
+
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    d = docx.Document()
+    p = d.add_paragraph("Fee is ")
+    p._p.append(parse_xml(f'<w:ins {ns} w:id="1" w:author="a"><w:r><w:t>nine thousand pounds</w:t></w:r></w:ins>'))
+    p._p.append(parse_xml(f'<w:del {ns} w:id="2" w:author="a"><w:r><w:delText>two pounds</w:delText></w:r></w:del>'))
+    d.element.body.insert(
+        1, parse_xml(f"<w:sdt {ns}><w:sdtContent><w:p><w:r><w:t>Territory: Norway</w:t></w:r></w:p></w:sdtContent></w:sdt>")
+    )
+    d.sections[0].header.paragraphs[0].text = "Contract 881"
+    d.save(tmp_path / "c.docx")
+    text = extract.read_docx(tmp_path / "c.docx").pages[0].text
+    assert "Fee is nine thousand pounds" in text and "two pounds" not in text
+    assert "Territory: Norway" in text and "Contract 881" in text
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp1252", "utf-16"])
+def test_text_encodings(world, encoding):
+    a = world.add("price.txt", "The price is £500 at the café.".encode(encoding))
+    assert "£500 at the café" in world.sign_in("admin").get(f"/api/assets/{a}").json()["passages"][0]["body"]
+
+
+def test_search_never_misses_an_exact_word(world):
+    a = world.add("brief.docx", (FILES / "skerrow-travel/Spring coast campaign brief.docx").read_bytes())
+    b = world.add("licence.pdf", (FILES / "skerrow-travel/Photo licence SKR-014 Halvorsen.pdf").read_bytes())
+    t = world.sign_in("sea_viewer")
+
+    def found(q):
+        return {i["id"] for i in t.get("/api/assets", params={"q": q}).json()["items"]}
+
+    assert found("television") == {a, b} and found("budget") == {a} and found("Halvorsen") == {b}
+    assert t.get("/api/assets", params={"q": "zebra xylophone"}).json()["total"] == 0
+
+
+def test_a_card_cannot_be_saved_while_the_file_is_read(world):
+    a = world.add("plan.md", b"# Plan\n\nWe start in spring.")
+    t = world.sign_in("sea_editor")
+    card = t.get(f"/api/assets/{a}").json()["card_md"]
+    t.post(f"/api/assets/{a}/reprocess")
+    assert t.put(f"/api/assets/{a}/card", json={"card": card}).status_code == 409
+
+
+def test_a_restart_hands_the_file_back(world, monkeypatch):
+    from app import db
+    from app.ingest import worker
+
+    a = world.add("plan.md", b"# Plan\n\nWe start in spring.", process=False)
+    assert str(worker.claim()["id"]) == a
+    monkeypatch.setattr(worker, "_current", a)
+    monkeypatch.setattr(worker, "_thread", None)
+    worker.stop()
+    with db.conn() as c:
+        assert c.execute("SELECT status, attempts FROM assets").fetchone() == {"status": "queued", "attempts": 0}
+
+
+def test_previews_made_at_the_same_time(world):
+    from concurrent.futures import ThreadPoolExecutor
+
+    a = world.add("scan.pdf", (FILES / "skerrow-travel/Skerrow brand guidelines.pdf").read_bytes())
+    t = world.sign_in("sea_viewer")
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(lambda _: t.get(f"/api/assets/{a}/preview", params={"size": "large"}).status_code, range(8)))
+    assert codes == [200] * 8
+
+
+def test_odd_input_gets_a_clear_refusal(world, monkeypatch):
+    a = world.add("plan.md", b"# Plan\n\nWe start in spring.")
+    t = world.sign_in("sea_editor")
+    assert t.get("/api/assets", params={"q": "a\0b"}).status_code == 422
+    assert t.post("/api/ask", json={"question": "a\0b"}).status_code == 422
+    for bad in ("a: &a [1]\ntitle: *a", "title: " + "[" * 3000, "title: {a: 1}"):
+        assert t.put(f"/api/assets/{a}/card", json={"card": f"---\n{bad}\n---\n"}).status_code == 422
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_pixels", 1000)
+    r = t.post(
+        "/api/assets", files={"file": ("a.jpg", (FILES / "larkmere-tea/thyme.jpg").read_bytes())}, data={"client_id": str(world.sea)}
+    )
+    assert r.status_code == 422 and "pixels" in r.text

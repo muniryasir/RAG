@@ -71,15 +71,30 @@ To start with an empty library instead, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` i
 <details>
 <summary>Without Docker</summary>
 
-You need Python 3.12 or newer, Node 22, Tesseract, and PostgreSQL 15 or newer with pgvector.
+You need Python 3.12 or newer, Node 22, [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html), and PostgreSQL 15 or newer with [pgvector](https://github.com/pgvector/pgvector#installation).
+
+As a PostgreSQL superuser, make the database and turn on pgvector:
+
+```sql
+CREATE ROLE rightshelf LOGIN PASSWORD 'rightshelf';
+CREATE DATABASE rightshelf OWNER rightshelf;
+\c rightshelf
+CREATE EXTENSION vector;
+```
+
+Then start the API:
 
 ```sh
-createdb rightshelf   # and set DATABASE_URL in .env
 cd backend
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install --upgrade pip
 pip install -e . --group dev
 python -m app.cli demo
 uvicorn app.main:app --port 8000
 ```
+
+And in a second terminal, the web app:
 
 ```sh
 cd web
@@ -95,7 +110,7 @@ cd backend
 TEST_DATABASE_URL=postgresql://user:password@localhost/rightshelf_test python -m pytest
 ```
 
-They use a real database and the real search models. They cover access for every route and role, OCR, image search, card edits, sessions, and both language model APIs against a pretend server. The test database is wiped on each run.
+They use a real database and the real search models. They cover who can open, change and find each file, admin routes, OCR, image search, card edits, sign-in limits, stopped and failed answers, and both language model APIs against a pretend server. The test database is wiped on each run and needs the `vector` extension.
 
 ## Limits
 

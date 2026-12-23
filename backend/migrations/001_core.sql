@@ -20,11 +20,17 @@ CREATE TABLE sessions (
 CREATE INDEX ON sessions (user_id);
 
 CREATE TABLE login_failures (
-  email text NOT NULL,
-  ip    text NOT NULL,
-  at    timestamptz NOT NULL DEFAULT now()
+  email  text NOT NULL,
+  source text NOT NULL, -- a known device, or empty for everyone else
+  at     timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON login_failures (email, at);
+CREATE INDEX ON login_failures (email, source);
+
+CREATE TABLE known_devices (
+  token_hash bytea NOT NULL,
+  user_id    uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  PRIMARY KEY (token_hash, user_id)
+);
 
 CREATE TABLE clients (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -124,6 +130,9 @@ CREATE TABLE messages (
   sources         jsonb NOT NULL DEFAULT '[]',
   trace           jsonb,
   engine          text,
+  -- "stopped" and "failed" answers hold what was written up to then.
+  state           text NOT NULL DEFAULT 'done' CHECK (state IN ('done', 'stopped', 'failed')),
+  unsupported     boolean NOT NULL DEFAULT false, -- it points to no source
   created_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON messages (conversation_id, id);

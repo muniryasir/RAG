@@ -1,6 +1,6 @@
 from typing import Annotated
 from urllib.parse import quote
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -77,7 +77,7 @@ def list_assets(
     see, p = visible(user)
     with conn() as c:
         if q.strip():
-            ranked = search.rank_assets(search.find(c, user, q.strip(), filters))
+            ranked = search.library(c, user, q.strip(), filters)
             rows = c.execute(
                 f"SELECT {LIST} {JOINS} WHERE a.id = ANY(%(ids)s) AND {see}",
                 {"ids": [r["id"] for r in ranked], **p},
@@ -163,10 +163,13 @@ def edit_card(asset_id: UUID, body: CardEdit, user: User = Depends(current_user)
     chunks = index.card_chunks(card)
     vectors = index.embed(chunks, title)
     with conn() as c:
-        c.execute(
-            "UPDATE assets SET card_md = %s, title = %s, tags = %s, card_edited = true, updated_at = now() WHERE id = %s",
+        saved = c.execute(
+            "UPDATE assets SET card_md = %s, title = %s, tags = %s, card_edited = true, updated_at = now()"
+            " WHERE id = %s AND status IN ('ready', 'failed') RETURNING id",
             (card, title, tags, asset_id),
-        )
+        ).fetchone()
+        if not saved:  # someone started a new reading in the meantime
+            raise HTTPException(409, "This file is being processed again. Try again in a moment.")
         index.store(c, asset_id, "card", chunks, vectors)
     return {"card_md": card, "title": title, "tags": tags}
 
@@ -239,7 +242,7 @@ def preview(
     name = "thumb" if size == "thumb" and page == 1 else f"{size}{page}"
     path = storage.preview(a["storage_key"], name)
     if not path.exists():
-        part = path.with_suffix(".part")
+        part = path.with_name(f"{path.name}.{uuid4().hex}.part")  # several people may open the same page at once
         try:
             made = extract.make_preview(
                 storage.original(a["storage_key"]),

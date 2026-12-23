@@ -46,5 +46,5 @@ def save(src: BinaryIO) -> tuple[str, int, str]:
 
 def delete(key: str) -> None:
     original(key).unlink(missing_ok=True)
-    for p in preview(key).parent.glob(f"{key}-*.webp"):
+    for p in preview(key).parent.glob(f"{key}-*"):
         p.unlink(missing_ok=True)

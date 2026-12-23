@@ -1,3 +1,6 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
 from conftest import PASSWORD
 from fastapi.testclient import TestClient
 
@@ -32,11 +35,45 @@ def test_requests_from_other_sites_are_refused(world):
 
 
 def test_repeated_wrong_passwords_are_slowed_down(world):
-    t = TestClient(app, headers=HEAD)
-    codes = [t.post("/api/login", json={"email": "admin@x.test", "password": "wrong"}).status_code for _ in range(9)]
-    assert codes == [401] * 8 + [429]
-    assert t.post("/api/login", json={"email": "admin@x.test", "password": PASSWORD}).status_code == 429
-    assert t.post("/api/login", json={"email": "sea_editor@x.test", "password": PASSWORD}).status_code == 200
+    owner = world.sign_in("admin")
+    stranger = TestClient(app, headers=HEAD)
+
+    def attempt(t, password, who="admin"):
+        return t.post("/api/login", json={"email": f"{who}@x.test", "password": password}).status_code
+
+    with ThreadPoolExecutor(8) as pool:  # guesses in parallel count too
+        codes = list(pool.map(lambda _: attempt(TestClient(app, headers=HEAD), "wrong"), range(16)))
+    assert sorted(codes) == [401] * 10 + [429] * 6
+    assert attempt(stranger, PASSWORD) == 429
+    assert attempt(stranger, PASSWORD, "sea_editor") == 200
+    assert attempt(owner, PASSWORD) == 200  # the owner's own browser is not locked out
+
+
+def test_signed_out_and_oversized_uploads_stop_before_the_body(world):
+    async def upload(headers):
+        sent, read = [], []
+
+        async def receive():
+            read.append(1)
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(m):
+            sent.append(m)
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/assets",
+            "headers": headers,
+            "query_string": b"",
+            "http_version": "1.1",
+            "app": app,
+        }
+        await app(scope, receive, send)
+        return sent[0]["status"], len(read)
+
+    assert asyncio.run(upload([(b"content-length", b"5000")])) == (401, 0)
+    assert asyncio.run(upload([(b"content-length", b"400000000")])) == (413, 0)
 
 
 def test_disabling_someone_signs_them_out(world):

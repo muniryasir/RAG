@@ -10,7 +10,10 @@ from .chunk import split
 
 log = logging.getLogger("rightshelf.worker")
 MAX_ATTEMPTS = 3
+LEASE = "2 minutes"  # a file whose worker is silent for this long goes to another one
 _wake, _stop = threading.Event(), threading.Event()
+_thread: threading.Thread | None = None
+_current = None  # the file being read now
 
 
 def wake() -> None:
@@ -22,13 +25,13 @@ def claim() -> dict | None:
     with conn() as c:
         c.execute(
             "UPDATE assets SET status = 'failed', error = 'Processing stopped several times on this file.'"
-            " WHERE status = 'processing' AND claimed_at < now() - interval '15 minutes' AND attempts >= %s",
+            f" WHERE status = 'processing' AND claimed_at < now() - interval '{LEASE}' AND attempts >= %s",
             (MAX_ATTEMPTS,),
         )
         row = c.execute(
             "UPDATE assets SET status = 'processing', claimed_at = now(), attempts = attempts + 1 WHERE id = ("
             "  SELECT id FROM assets WHERE status = 'queued'"
-            "     OR (status = 'processing' AND claimed_at < now() - interval '15 minutes')"
+            f"     OR (status = 'processing' AND claimed_at < now() - interval '{LEASE}')"
             "  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id"
         ).fetchone()
         return (
@@ -60,7 +63,7 @@ def process(asset: dict) -> None:
     doc_vectors = index.embed(doc_chunks, asset["title"])
 
     with conn() as c:
-        # Skip if someone edited or deleted the file while it was being read.
+        # Skip if someone deleted the file while it was being read. Cards can't be edited until it is ready.
         if not c.execute("SELECT 1 FROM assets WHERE id = %s FOR UPDATE", (asset["id"],)).fetchone():
             return
         index.store(c, asset["id"], "document", doc_chunks, doc_vectors)
@@ -77,10 +80,20 @@ def process(asset: dict) -> None:
         )
 
 
+def _renew(asset_id, done: threading.Event) -> None:
+    """Keeps the claim alive during a long file."""
+    while not done.wait(30):
+        with conn() as c:
+            c.execute("UPDATE assets SET claimed_at = now() WHERE id = %s AND status = 'processing'", (asset_id,))
+
+
 def run_one() -> bool:
+    global _current
     asset = claim()
     if not asset:
         return False
+    _current, done = asset["id"], threading.Event()
+    threading.Thread(target=_renew, args=(asset["id"], done), daemon=True).start()
     try:
         process(asset)
     except Exception as e:
@@ -88,15 +101,12 @@ def run_one() -> bool:
         if not known:
             log.exception("Could not process asset %s", asset["id"])
         final = known or asset["attempts"] >= MAX_ATTEMPTS
+        error = str(e) if known else "This file couldn't be processed." if final else None
         with conn() as c:
-            c.execute(
-                "UPDATE assets SET status = %s, error = %s WHERE id = %s",
-                (
-                    "failed" if final else "queued",
-                    str(e) if known else "This file couldn't be processed." if final else None,
-                    asset["id"],
-                ),
-            )
+            c.execute("UPDATE assets SET status = %s, error = %s WHERE id = %s", ("failed" if final else "queued", error, asset["id"]))
+    finally:
+        done.set()
+        _current = None
     return True
 
 
@@ -116,13 +126,21 @@ def _loop() -> None:
         _wake.clear()
 
 
-def start() -> threading.Thread:
+def start() -> None:
+    global _thread
     _stop.clear()
-    t = threading.Thread(target=_loop, name="worker", daemon=True)
-    t.start()
-    return t
+    _thread = threading.Thread(target=_loop, name="worker", daemon=True)
+    _thread.start()
 
 
 def stop() -> None:
+    """Finishes the current file if that takes a few seconds. Otherwise hands it back, so a restart picks it up at once."""
     _stop.set()
     _wake.set()
+    if _thread:
+        _thread.join(5)
+    if left := _current:
+        with conn() as c:
+            c.execute(
+                "UPDATE assets SET status = 'queued', attempts = greatest(attempts - 1, 0) WHERE id = %s AND status = 'processing'", (left,)
+            )

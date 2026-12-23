@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useDesk } from "../layout";
 import { api, ask, preview, type Message, type Source, type Trace } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
@@ -52,7 +52,11 @@ function Ask() {
     setText("");
     setError("");
     setWriting(true);
-    setMessages((m) => [...m, { role: "user", content: question, sources: [] }, { role: "assistant", content: "", sources: [] }]);
+    setMessages((m) => {
+      const last = m.at(-1);
+      const kept = last?.role === "user" && last.content === question ? m.slice(0, -1) : last?.error && !last.content && m.at(-2)?.content === question ? m.slice(0, -2) : m;
+      return [...kept, { role: "user", content: question, sources: [] }, { role: "assistant", content: "", sources: [] }];
+    });
     try {
       await ask({ question, conversation_id: shown.current, client_id: shown.current ? null : client || null }, (e) => {
         if (e.type === "start" && !shown.current) {
@@ -61,7 +65,7 @@ function Ask() {
           router.replace(`/ask?c=${e.conversation_id}`, { scroll: false });
         } else if (e.type === "sources") update((m) => ({ ...m, sources: e.sources, trace: e.trace }));
         else if (e.type === "text") update((m) => ({ ...m, content: m.content + e.text }));
-        else if (e.type === "done") update((m) => ({ ...m, content: e.text, engine: e.engine, unsupported: e.unsupported }));
+        else if (e.type === "done") update((m) => ({ ...m, content: e.text, engine: e.engine, unsupported: e.unsupported, state: "done" }));
         else if (e.type === "error") update((m) => ({ ...m, error: e.message }));
       }, control.signal);
     } catch (e) {
@@ -94,7 +98,7 @@ function Ask() {
           </div>
         )}
         <div className="talk" aria-live="polite" aria-busy={writing}>
-          {messages.map((m, i) => m.role === "user" ? <h2 key={i}>{m.content}</h2>
+          {messages.map((m, i) => m.role === "user" ? <Fragment key={i}><h2>{m.content}</h2>{!writing && i === messages.length - 1 && <p className="warn">This question has no answer yet. <button className="quiet" onClick={() => send(m.content)}>Ask again</button></p>}</Fragment>
             : <Answer key={i} m={m} writing={writing && i === messages.length - 1} lit={lit} at={i} setLit={setLit} retry={() => send(messages[i - 1].content)} />)}
           {error && <p className="error" role="alert">{error}</p>}
           <div ref={end} />
@@ -106,7 +110,7 @@ function Ask() {
             {scope ? <span className="scope">Searching {scope}</span> : (
               <label>Search in <select value={client} onChange={(e) => setClient(e.target.value)}><option value="">All clients</option>{places.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
             )}
-            {writing ? <button type="button" onClick={() => { stop.current?.abort(); setWriting(false); }}>Stop</button> : <button className="primary" disabled={!text.trim()}>Ask</button>}
+            {writing ? <button type="button" onClick={() => { stop.current?.abort(); setWriting(false); setMessages((all) => [...all.slice(0, -1), { ...all[all.length - 1], state: "stopped" }]); }}>Stop</button> : <button className="primary" disabled={!text.trim()}>Ask</button>}
           </div>
           {me.engine === "offline" && <p className="hint">No language model is connected, so answers are direct quotes from the files.</p>}
         </form>
@@ -117,7 +121,7 @@ function Ask() {
 
 function Answer({ m, writing, lit, at, setLit, retry }: { m: Message; writing: boolean; lit: string | null; at: number; setLit: (s: string | null) => void; retry: () => void }) {
   const [inspect, setInspect] = useState(false);
-  const used = new Set([...m.content.matchAll(/\[(\d{1,2})\]/g)].map((x) => Number(x[1])));
+  const used = new Set([...m.content.matchAll(/(?<!\\)\[(\d{1,2})\]/g)].map((x) => Number(x[1])));
   const cited = m.sources.filter((s) => used.has(s.n));
   const others = m.sources.length - cited.length;
   const href = (s: Source) => `/files/${s.asset_id}${s.page ? `?page=${s.page}` : ""}`;
@@ -130,6 +134,8 @@ function Answer({ m, writing, lit, at, setLit, retry }: { m: Message; writing: b
         }} />
         {writing && !m.content && <p className="wait">{m.sources.length ? "Writing the answer…" : "Looking through your files…"}</p>}
         {m.error && <p className="error" role="alert">{m.error} {!writing && <button onClick={retry}>Ask again</button>}</p>}
+        {!writing && !m.error && m.state === "stopped" && <p className="warn">Stopped before the end. <button className="quiet" onClick={retry}>Ask again</button></p>}
+        {!writing && !m.error && m.state === "failed" && <p className="warn">The answer engine failed part-way, so this is incomplete. <button className="quiet" onClick={retry}>Ask again</button></p>}
         {m.unsupported && <p className="warn">This answer doesn&apos;t point to a source. Check it before you use it.</p>}
         {!writing && m.trace && <button className="quiet" aria-expanded={inspect} onClick={() => setInspect(!inspect)}>{inspect ? "Hide the search" : "How this was found"}</button>}
       </div>
@@ -159,12 +165,12 @@ function Thumb({ s }: { s: Source }) {
 function Inspect({ t, others }: { t: Trace; others: number }) {
   return (
     <div className="inspect">
-      <p>Searched for “{t.query}”, by meaning and by keyword. A re-ranker then read the best passages and scored how well each one answers the question. Nothing is answered unless the top score is at least {Math.round(t.cutoff * 100)}%.{others > 0 && ` ${others} more ${others === 1 ? "source was" : "sources were"} read but not cited.`}</p>
+      <p>Searched for “{t.query}”, by meaning and by keyword. A re-ranker then read the best passages and scored how well each one answers the question. Passages in grey were not relevant enough to answer from.{others > 0 && ` ${others} more ${others === 1 ? "source was" : "sources were"} read but not cited.`}</p>
       {t.passages.length > 0 && (
         <div className="scroll"><table>
           <thead><tr><th>Passage</th><th>By meaning</th><th>By keyword</th><th>Score</th></tr></thead>
           <tbody>{t.passages.map((p, i) => (
-            <tr key={i} className={p.score >= t.cutoff ? "" : "weak"}>
+            <tr key={i} className={p.relevant ? "" : "weak"}>
               <td><Link href={`/files/${p.asset_id}`}>{p.title}</Link> {p.heading}<small>{p.text.replace(/\s+/g, " ").slice(0, 120)}</small></td>
               <td>{p.meaning ? `#${p.meaning}` : "no"}</td><td>{p.keyword ? `#${p.keyword}` : "no"}</td><td>{(p.score * 100).toFixed(p.score < 0.01 ? 2 : 0)}%</td>
             </tr>

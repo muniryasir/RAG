@@ -41,10 +41,10 @@ export function Markdown({ text, cite }: { text: string; cite?: (n: number, key:
 }
 
 function inline(text: string, cite?: (n: number, key: string) => ReactNode): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*|\[\d{1,2}\])/).map((p, i) => {
+  return text.split(/(\*\*[^*]+\*\*|(?<!\\)\[\d{1,2}\])/).map((p, i) => {
     if (p.startsWith("**") && p.endsWith("**") && p.length > 4) return <strong key={i}>{p.slice(2, -2)}</strong>;
     const m = /^\[(\d{1,2})\]$/.exec(p);
-    return m && cite ? cite(Number(m[1]), String(i)) : p;
+    return m && cite ? cite(Number(m[1]), String(i)) : p.replace(/\\\[/g, "[");
   });
 }
 

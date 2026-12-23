@@ -21,6 +21,7 @@ function File() {
   const [error, setError] = useState("");
   const [missing, setMissing] = useState("");
   const [busy, setBusy] = useState(false);
+  const [place, setPlace] = useState<string | null>(null); // where to move it, once chosen
 
   const load = useCallback(() => api<AssetDetail>(`/assets/${id}`).then(setA, (e) => setMissing(e.message)), [id]);
   useEffect(() => { void load(); }, [load]);
@@ -56,11 +57,17 @@ function File() {
       router.push("/");
     }
   };
-  const move = (v: string) => run(async () => {
-    const [client_id, project_id] = v.split("/");
-    await api(`/assets/${id}/move`, { json: { client_id, project_id: project_id ?? null } });
-    await Promise.all([load(), reload()]);
-  });
+  const here = a.project_id ? `${a.client_id}/${a.project_id}` : a.client_id;
+  const move = () => {
+    const [client_id, project_id] = place!.split("/");
+    const client = places.find((p) => p.id === client_id)?.name;
+    if (client_id !== a.client_id && !confirm(`Move “${a.title}” from ${a.client} to ${client}? People with access to ${client} will be able to open it, and people with access only to ${a.client} will not.`)) return;
+    void run(async () => {
+      await api(`/assets/${id}/move`, { json: { client_id, project_id: project_id ?? null } });
+      setPlace(null);
+      await Promise.all([load(), reload()]);
+    });
+  };
   const pdf = a.mime === "application/pdf";
 
   return (
@@ -103,12 +110,13 @@ function File() {
           <dt>Added</dt><dd>{day(a.created_at)}{a.uploaded_by && ` by ${a.uploaded_by}`}</dd>
           {a.can_edit && !waiting && (
             <><dt><label htmlFor="move">Belongs to</label></dt><dd>
-              <select id="move" disabled={busy} value={a.project_id ? `${a.client_id}/${a.project_id}` : a.client_id} onChange={(e) => move(e.target.value)}>
+              <select id="move" disabled={busy} value={place ?? here} onChange={(e) => setPlace(e.target.value)}>
                 {places.flatMap((p) => [
                   <option key={p.id} value={p.id} disabled={p.role !== "editor"}>{p.name}</option>,
                   ...p.projects.map((x) => <option key={x.id} value={`${p.id}/${x.id}`} disabled={x.role !== "editor"}>{p.name}: {x.name}</option>),
                 ])}
-              </select></dd></>
+              </select>
+              {place && place !== here && <span className="row under"><button className="primary" onClick={move} disabled={busy}>Move file</button><button onClick={() => setPlace(null)}>Cancel</button></span>}</dd></>
           )}
         </dl>
         {a.can_edit && !waiting && <div className="row"><button onClick={again} disabled={busy}>Read the file again</button><button className="danger" onClick={remove} disabled={busy}>Delete file</button></div>}

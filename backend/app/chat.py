@@ -5,6 +5,9 @@ import re
 from collections.abc import Iterator
 from uuid import UUID
 
+import anyio
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
 
 from . import engines, models, search
@@ -34,11 +37,12 @@ REWRITE = (
 
 def _evidence(c, user: User, found: search.Found) -> list[dict]:
     """The numbered sources: the best passages, then photos that look like what was asked."""
-    answerable = bool(found.hits) and found.hits[0].score >= search.RELEVANT
-    hits = [h for h in found.hits if answerable and h.score >= search.SUPPORTING][:MAX_SOURCES]
+    answerable = any(h.relevant for h in found.hits)
+    hits = [h for h in found.hits if answerable and (h.relevant or h.score >= search.SUPPORTING)][:MAX_SOURCES]
     out = [
         {"asset_id": str(h.asset_id), "title": h.title, "kind": h.kind, "client": h.client, "page": h.page,
-         "heading": h.heading, "body": h.body, "why": "text", "source": h.source}
+         "heading": h.heading, "body": h.body, "why": "text", "source": h.source,
+         "sure": h.score >= search.RELEVANT}
         for h in hits
     ]  # fmt: skip
     have = {s["asset_id"] for s in out}
@@ -53,7 +57,7 @@ def _evidence(c, user: User, found: search.Found) -> list[dict]:
         ).fetchall()
         out += [
             {"asset_id": str(r["id"]), "title": r["title"], "kind": r["kind"], "client": r["client"], "page": None,
-             "heading": r["heading"], "body": r["body"], "why": "looks like", "source": "card"}
+             "heading": r["heading"], "body": r["body"], "why": "looks like", "source": "card", "sure": True}
             for r in rows
         ]  # fmt: skip
     return [{"n": i, **s} for i, s in enumerate(out, 1)]
@@ -90,14 +94,24 @@ def _offline(question: str, sources: list[dict]) -> str:
         full = [f"{s['title']}. {s['heading'] or ''}. {t}" for s, t in options]
         scored = sorted(zip(models.rerank(question, full), options, strict=True), key=lambda x: -x[0])
         best = scored[0][0]
-        lines = [f"- “{t}” [{s['n']}]" for score, (s, t) in scored[:3] if score > best - 4]
+        lines = [f"- “{_quote(t)}” [{s['n']}]" for score, (s, t) in scored[:3] if score > best - 4]
     photos = [s for s in sources if s["kind"] == "image"][:4]
     out = []
     if lines:
-        out.append("The closest passages in your files:\n\n" + "\n".join(lines))
+        sure = any(s["sure"] for s in texts)
+        out.append(
+            ("The closest passages in your files:" if sure else "Nothing answers this directly. The closest passages:")
+            + "\n\n"
+            + "\n".join(lines)
+        )
     if photos:
-        out.append(("Files" if lines else "The closest images") + ": " + ", ".join(f"{s['title']} [{s['n']}]" for s in photos))
+        out.append(("Files" if lines else "The closest images") + ": " + ", ".join(f"{_quote(s['title'])} [{s['n']}]" for s in photos))
     return "\n\n".join(out) or NOT_FOUND
+
+
+def _quote(text: str) -> str:
+    """A number in brackets inside a quotation is part of the document, not a citation."""
+    return re.sub(r"\[(?=\d)", r"\\[", text)
 
 
 def check_citations(text: str, sources: list[dict]) -> tuple[str, list[int]]:
@@ -109,7 +123,7 @@ def check_citations(text: str, sources: list[dict]) -> tuple[str, list[int]]:
         used.extend(n for n in nums if n not in used)
         return "".join(f"[{n}]" for n in nums)
 
-    text = re.sub(r"\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", fix, text)
+    text = re.sub(r"(?<!\\)\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", fix, text)
     return text.strip(), used
 
 
@@ -120,7 +134,8 @@ def _trace(found: search.Found, query: str) -> dict:
         "cutoff": search.RELEVANT,
         "passages": [
             {"asset_id": str(h.asset_id), "title": h.title, "heading": h.heading, "page": h.page, "source": h.source,
-             "meaning": h.meaning_rank, "keyword": h.keyword_rank, "score": round(h.score, 4), "text": h.body[:220]}
+             "meaning": h.meaning_rank, "keyword": h.keyword_rank, "score": round(h.score, 4),
+             "close": round(h.similarity, 3) if h.similarity else None, "relevant": h.relevant, "text": h.body[:220]}
             for h in found.hits[:12]
         ],
         "images": [{"asset_id": str(a), "score": round(s, 3)} for a, s in found.images[:8]],
@@ -130,7 +145,8 @@ def _trace(found: search.Found, query: str) -> dict:
 def history(c, user: User, conversation_id: UUID) -> list[dict]:
     """The messages, hiding any answer that used a file this person can no longer see (or that was deleted)."""
     rows = c.execute(
-        "SELECT id, role, content, sources, trace, engine, created_at FROM messages WHERE conversation_id = %s ORDER BY id",
+        "SELECT id, role, content, sources, trace, engine, state, unsupported, created_at FROM messages"
+        " WHERE conversation_id = %s ORDER BY id",
         (conversation_id,),
     ).fetchall()
     ids = {i for r in rows for i in _ids(r)}
@@ -169,13 +185,17 @@ def _standalone(question: str, past: list[dict]) -> str:
 
 
 def answer(user: User, conversation_id: UUID, question: str, filters: search.Filters) -> Iterator[dict]:
-    """Yields events: sources, then text pieces, then done (with the final, checked text) or error."""
+    """Yields events: sources, then text pieces, then done (with the final, checked text) or error.
+
+    Whatever was written is saved, also when the reader stops early or the engine fails half-way.
+    """
     with conn() as c:
-        past = [m for m in history(c, user, conversation_id) if not m["hidden"]]
-        c.execute(
-            "INSERT INTO messages (conversation_id, role, content) VALUES (%s, 'user', %s)",
-            (conversation_id, question),
-        )
+        rows = history(c, user, conversation_id)
+        past = [m for m in rows if not m["hidden"]]
+        if rows and rows[-1]["role"] == "user" and rows[-1]["content"] == question:
+            past = past[:-1]  # asking again after a failure
+        else:
+            c.execute("INSERT INTO messages (conversation_id, role, content) VALUES (%s, 'user', %s)", (conversation_id, question))
     query = _standalone(question, past)
     with conn() as c:
         found = search.find(c, user, query, filters)
@@ -183,44 +203,47 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
     trace = _trace(found, query)
     yield {"type": "sources", "sources": sources, "trace": trace}
 
-    text, used, saved, engine = "", [], None, engines.label()
+    text, state = "", "stopped"
     try:
-        if not sources:
-            text = NOT_FOUND
-            yield {"type": "text", "text": text}
-        elif engines.name() == "offline":
-            text = _offline(query, sources)
-            yield {"type": "text", "text": text}
-        else:
-            turns = [{"role": m["role"], "content": m["content"]} for m in past[-6:]]
-            while turns and turns[0]["role"] != "user":
-                turns.pop(0)
-            for piece in engines.stream(SYSTEM, _alternate([*turns, {"role": "user", "content": _prompt(question, sources)}])):
-                text += piece
-                yield {"type": "text", "text": piece}
+        for piece in _write(question, query, past, sources):
+            text += piece
+            yield {"type": "text", "text": piece}
+        state = "done"
     except engines.EngineError as e:
+        state = "failed"
         yield {"type": "error", "message": str(e)}
-        return
     finally:
-        # Also reached when the reader leaves early, so a half-written answer is still in the history.
         if text:
             text, used = check_citations(text, sources)
+            unsupported = bool(sources) and not used and not text.startswith(NOT_FOUND)
             with conn() as c:
                 saved = c.execute(
-                    "INSERT INTO messages (conversation_id, role, content, sources, trace, engine)"
-                    " SELECT id, 'assistant', %s, %s, %s, %s FROM conversations WHERE id = %s RETURNING id",
-                    (text, Jsonb(sources), Jsonb(trace), engine, conversation_id),
+                    "INSERT INTO messages (conversation_id, role, content, sources, trace, engine, state, unsupported)"
+                    " SELECT id, 'assistant', %s, %s, %s, %s, %s, %s FROM conversations WHERE id = %s RETURNING id",
+                    (text, Jsonb(sources), Jsonb(trace), engines.label(), state, unsupported, conversation_id),
                 ).fetchone()
                 c.execute("UPDATE conversations SET updated_at = now() WHERE id = %s", (conversation_id,))
-    unsupported = bool(sources) and not used and not text.startswith(NOT_FOUND)
-    yield {
-        "type": "done",
-        "id": saved and saved["id"],
-        "text": text,
-        "used": used,
-        "engine": engine,
-        "unsupported": unsupported,
-    }
+    if text and state == "done":
+        yield {
+            "type": "done",
+            "id": saved and saved["id"],
+            "text": text,
+            "used": used,
+            "engine": engines.label(),
+            "unsupported": unsupported,
+        }
+
+
+def _write(question: str, query: str, past: list[dict], sources: list[dict]) -> Iterator[str]:
+    if not sources:
+        yield NOT_FOUND
+    elif engines.name() == "offline":
+        yield _offline(query, sources)
+    else:
+        turns = [{"role": m["role"], "content": m["content"]} for m in past[-6:]]
+        while turns and turns[0]["role"] != "user":
+            turns.pop(0)
+        yield from engines.stream(SYSTEM, _alternate([*turns, {"role": "user", "content": _prompt(question, sources)}]))
 
 
 def _alternate(turns: list[dict]) -> list[dict]:
@@ -234,6 +257,17 @@ def _alternate(turns: list[dict]) -> list[dict]:
     return out
 
 
-def sse(events: Iterator[dict]) -> Iterator[str]:
-    for e in events:
-        yield f"data: {json.dumps(e, default=str)}\n\n"
+class EventStream(StreamingResponse):
+    """Server-sent events from a generator, which is closed as soon as the reader leaves, so `answer` can save."""
+
+    def __init__(self, events: Iterator[dict]):
+        self.events = events
+        lines = (f"data: {json.dumps(e, default=str)}\n\n" for e in events)
+        super().__init__(lines, media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(self.events.close)

@@ -5,6 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from conftest import FILES
 from test_access import NOTE, ask
 
 from app import chat
@@ -124,6 +125,7 @@ def test_follow_up_questions_are_rewritten(world, llm, monkeypatch):
     out = ask(t, "And when is it?", conversation_id=cv)
     assert out[1]["trace"]["query"] == "When does the launch happen?"
     assert out[-1]["unsupported"] is True  # the pretend answer cites nothing
+    assert [m["unsupported"] for m in t.get(f"/api/conversations/{cv}").json()["messages"]] == [False, False, False, True]
 
 
 def test_engine_failure_is_explained_and_can_be_retried(world, llm, monkeypatch):
@@ -136,6 +138,8 @@ def test_engine_failure_is_explained_and_can_be_retried(world, llm, monkeypatch)
     llm.status = 200
     again = ask(t, "What is the launch code word?", conversation_id=out[0]["conversation_id"])
     assert again[-1]["type"] == "done"
+    saved = t.get(f"/api/conversations/{out[0]['conversation_id']}").json()["messages"]
+    assert [m["role"] for m in saved] == ["user", "assistant"]
     assert [m["role"] for m in llm.seen[-1]["messages"]] == ["user"]
 
 
@@ -155,3 +159,33 @@ def test_offline_answer_quotes_the_right_line(world):
 def test_citation_lists():
     src = [{"n": 1}, {"n": 2}]
     assert chat.check_citations("A [1, 2]. B [2][3]. C [2024] is a year.", src) == ("A [1][2]. B [2]. C [2024] is a year.", [1, 2])
+    quoted = f"It says “{chat._quote('is [2] pounds')}” [1]"
+    assert chat.check_citations(quoted, src) == (quoted, [1])
+
+
+def test_a_stopped_answer_is_kept(world, llm, monkeypatch):
+    from app import db, search
+    from app.auth import User
+
+    world.add("sea.md", NOTE)
+    monkeypatch.setattr(settings, "answer_engine", "anthropic")
+    llm.reply = "one two three four five six [1]"
+    t = world.sign_in("sea_viewer")
+    with db.conn() as c:
+        cv = c.execute("INSERT INTO conversations (user_id, title) VALUES (%s, 'x') RETURNING id", (world.users["sea_viewer"],)).fetchone()[
+            "id"
+        ]
+    user = User(world.users["sea_viewer"], "", "", False)
+    events = chat.answer(user, cv, "When does the launch happen?", search.Filters())
+    while next(events)["type"] != "text":
+        pass
+    events.close()
+    last = t.get(f"/api/conversations/{cv}").json()["messages"][-1]
+    assert last["state"] == "stopped" and last["content"].startswith("one")
+
+
+def test_loosely_worded_questions_find_their_passage(world):
+    world.add("brand.pdf", (FILES / "skerrow-travel/Skerrow brand guidelines.pdf").read_bytes())
+    t = world.sign_in("sea_viewer")
+    assert "Marlowe Serif" in ask(t, "what fonts can i use")[-1]["text"]
+    assert ask(t, "recipe for lasagne")[-1]["text"] == chat.NOT_FOUND

@@ -239,3 +239,4 @@ thead th { color: var(--dim); font-weight: 500; white-space: nowrap; }
   .sheet li { --h: 8.5rem; min-width: 7rem; }
   .bar .add { width: 100%; }
 }
+.under { margin-top: 0.5rem; }

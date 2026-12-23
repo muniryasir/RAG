@@ -5,18 +5,19 @@ import io
 import re
 import subprocess
 import threading
+import warnings
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import docx
 import pypdfium2 as pdfium
-from docx.table import Table
 from PIL import Image, ImageOps
 
 from ..config import settings
 
 Image.MAX_IMAGE_PIXELS = settings.max_pixels
+warnings.simplefilter("ignore", Image.DecompressionBombWarning)  # sniff() checks the size itself
 IMAGE_TYPES = {
     "JPEG": "image/jpeg",
     "PNG": "image/png",
@@ -65,13 +66,19 @@ def sniff(path: Path, filename: str) -> tuple[str, str]:
             pass
     try:
         with Image.open(path) as im:
+            if im.width * im.height > settings.max_pixels:
+                raise Unreadable(f"That image has more than {settings.max_pixels // 1_000_000} million pixels.")
             if im.format in IMAGE_TYPES:
                 return "image", IMAGE_TYPES[im.format]
+    except Unreadable:
+        raise
     except Image.DecompressionBombError as e:
         raise Unreadable("That image has too many pixels.") from e
     except Exception:  # noqa: S110 - not an image, so try text
         pass
-    if Path(filename).suffix.lower() in (".txt", ".md", ".markdown", ".csv") and b"\0" not in head:
+    if Path(filename).suffix.lower() in (".txt", ".md", ".markdown", ".csv") and (
+        b"\0" not in head or head[:2] in (b"\xff\xfe", b"\xfe\xff")
+    ):
         return "document", "text/plain"
     raise Unreadable("This type isn't supported. Use images, PDF, Word (.docx), Markdown or text files.")
 
@@ -113,6 +120,19 @@ def read_image(path: Path) -> Extracted:
     return Extracted([Page(None, text, True)] if text else [], w, h)
 
 
+STAMP = 600  # letters. A scan can carry this much real text, such as a signature stamp, and still need OCR
+
+
+def _is_picture(page) -> bool:
+    """Whether images cover most of a PDF page, as they do on a scan."""
+    width, height = page.get_size()
+    covered = 0.0
+    for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=3):
+        left, bottom, right, top = obj.get_bounds()
+        covered += max(0, min(right, width) - max(left, 0)) * max(0, min(top, height) - max(bottom, 0))
+    return covered > 0.5 * width * height
+
+
 def read_pdf(path: Path) -> Extracted:
     out = Extracted()
     with _pdfium:
@@ -130,13 +150,17 @@ def read_pdf(path: Path) -> Extracted:
                 page = pdf[i]
                 text = page.get_textpage().get_text_bounded().replace("\r\n", "\n").replace("\ufffe", "-")
                 scan = None
-                if len(re.sub(r"\W", "", text)) < 40:
+                letters = len(re.sub(r"\W", "", text))
+                if letters < 40 or (letters < STAMP and _is_picture(page)):
                     long_side = max(page.get_size())
                     scan = page.render(scale=min(300 / 72, 5000 / long_side)).to_pil()
             if scan is not None:
                 seen = _tesseract(scan)
                 if len(seen) > len(text.strip()):
-                    out.pages.append(Page(i + 1, seen, True))
+                    # Keep what only the text layer has, such as an e-signature stamp too small for the OCR.
+                    flat = " ".join(seen.split()).lower()
+                    extra = [t for t in text.split("\n") if t.strip() and " ".join(t.split()).lower() not in flat]
+                    out.pages.append(Page(i + 1, "\n".join([seen, "", *extra]).strip(), True))
                     continue
             out.pages.append(Page(i + 1, text))
     finally:
@@ -145,31 +169,77 @@ def read_pdf(path: Path) -> Extracted:
     return out
 
 
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+
+
+def _word_text(el) -> str:
+    """The text of a paragraph as Word shows it: with tracked insertions and form fields, without deletions."""
+    if el.tag in (_W + "del", _W + "moveFrom", _FALLBACK):
+        return ""
+    if el.tag == _W + "t":
+        return el.text or ""
+    if el.tag in (_W + "tab", _W + "br", _W + "cr"):
+        return " " if el.tag == _W + "tab" else "\n"
+    if el.tag == _W + "noBreakHyphen":
+        return "-"
+    return "".join(_word_text(child) for child in el if isinstance(child.tag, str) and child.tag != _W + "pPr")
+
+
+def _word_blocks(parent, styles: dict[str, str]):
+    """Paragraphs and tables in order, also inside content controls."""
+    for el in parent:
+        if el.tag == _W + "p":
+            if t := _word_text(el).strip():
+                style = el.find(f"{_W}pPr/{_W}pStyle")
+                name = styles.get(style.get(_W + "val"), "") if style is not None else ""
+                m = re.match(r"heading (\d)", name, re.I)
+                yield f"{'#' * int(m[1])} {t}" if m else f"# {t}" if name.lower() == "title" else t
+        elif el.tag == _W + "tbl":
+            rows = []
+            for row in el.iter(_W + "tr"):
+                cells = [" ".join(" ".join(_word_text(p) for p in cell.iter(_W + "p")).split()) for cell in row.iter(_W + "tc")]
+                rows.append(" | ".join(cells))
+            yield "\n".join(rows)
+        elif el.tag in (_W + "sdt", _W + "sdtContent", _W + "ins", _W + "customXml"):
+            yield from _word_blocks(el, styles)
+
+
 def read_docx(path: Path) -> Extracted:
     try:
         d = docx.Document(str(path))
+        styles = {s.style_id: s.name or "" for s in d.styles}
+        body = list(_word_blocks(d.element.body, styles))
+        edges: list[str] = []
+        for section in d.sections:
+            for part in (section.first_page_header, section.header, section.first_page_footer, section.footer):
+                if not part.is_linked_to_previous:
+                    edges += [t for t in _word_blocks(part._element, styles) if t not in edges]
     except Exception as e:
         raise Unreadable("This Word file is damaged.") from e
-    parts = []
-    for block in d.iter_inner_content():
-        if isinstance(block, Table):
-            rows = [" | ".join(c.text.strip().replace("\n", " ") for c in row.cells) for row in block.rows]
-            parts.append("\n".join(rows))
-        elif t := block.text.strip():
-            style = (block.style.name or "") if block.style else ""
-            m = re.match(r"Heading (\d)", style)
-            parts.append(f"{'#' * int(m[1])} {t}" if m else f"# {t}" if style == "Title" else t)
-    return Extracted([Page(None, "\n\n".join(parts))])
+    if edges:
+        body += ["# Header and footer", *edges]
+    return Extracted([Page(None, "\n\n".join(body))])
 
 
 def read_text(path: Path) -> Extracted:
-    return Extracted([Page(None, path.read_text("utf-8", "replace"))])
+    raw = path.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16", "replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", "replace")  # what older Windows programs save
+    return Extracted([Page(None, text)])
 
 
 def read(path: Path, kind: str, mime: str) -> Extracted:
-    if kind == "image":
-        return read_image(path)
-    return {"application/pdf": read_pdf, DOCX: read_docx}.get(mime, read_text)(path)
+    how = read_image if kind == "image" else {"application/pdf": read_pdf, DOCX: read_docx}.get(mime, read_text)
+    got = how(path)
+    for p in got.pages:
+        p.text = p.text.replace("\0", "")  # PostgreSQL can't store it
+    return got
 
 
 def make_preview(path: Path, mime: str, dest: Path, size: int = 900, page: int = 0) -> bool:

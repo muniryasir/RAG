@@ -27,9 +27,12 @@ export default function People() {
   }
   const patch = (p: Person, json: object) => run(() => api(`/admin/users/${p.id}`, { method: "PATCH", json }));
 
+  // Choices wait here until they are saved, so a stray key press never changes who can open what.
+  const [drafts, setDrafts] = useState<Record<string, Grant[]>>({});
+  const drop = (id: string) => setDrafts(({ [id]: _, ...rest }) => rest);
   function setAccess(p: Person, client_id: string, project_id: string | null, role: string) {
     const rest = p.grants.filter((g) => !(g.client_id === client_id && g.project_id === project_id)).map(({ client_id, project_id, role }) => ({ client_id, project_id, role }));
-    void patch(p, { grants: role ? [...rest, { client_id, project_id, role }] : rest });
+    setDrafts((d) => ({ ...d, [p.id]: role ? [...rest, { client_id, project_id, role: role as "viewer" | "editor" }] : rest }));
   }
 
   async function add(e: FormEvent<HTMLFormElement>) {
@@ -49,13 +52,16 @@ export default function People() {
           <table className="access">
             <thead><tr><th>Person</th>{places.map((c) => <th key={c.id}>{c.name}</th>)}<th><span className="hidden">Actions</span></th></tr></thead>
             <tbody>
-              {people?.map((p) => (
+              {people?.map((saved) => ({ ...saved, grants: drafts[saved.id] ?? saved.grants })).map((p) => (
                 <tr key={p.id} className={p.disabled ? "off" : ""}>
                   <th scope="row">{p.name}<small>{p.email}</small></th>
                   {p.is_admin ? <td colSpan={places.length || 1}>Admin: opens and changes everything</td> : places.map((c) => <td key={c.id}><Access p={p} c={c} set={setAccess} /></td>)}
                   <td className="acts">
-                    {p.id !== me.id && <>
-                      <button onClick={() => patch(p, { is_admin: !p.is_admin })}>{p.is_admin ? "Remove admin" : "Make admin"}</button>
+                    {drafts[p.id] ? <>
+                      <button className="primary" onClick={async () => { if (await patch(p, { grants: drafts[p.id] })) drop(p.id); }}>Save access</button>
+                      <button onClick={() => drop(p.id)}>Cancel</button>
+                    </> :                     p.id !== me.id && <>
+                      <button onClick={() => (p.is_admin || confirm(`Make ${p.name} an admin? Admins can open, change and delete everything.`)) && patch(p, { is_admin: !p.is_admin })}>{p.is_admin ? "Remove admin" : "Make admin"}</button>
                       <button onClick={() => { const password = prompt(`New password for ${p.name} (at least 10 characters). They will be signed out.`); if (password) void patch(p, { password }); }}>Reset password</button>
                       <button onClick={() => patch(p, { disabled: !p.disabled })}>{p.disabled ? "Let back in" : "Block"}</button>
                     </>}

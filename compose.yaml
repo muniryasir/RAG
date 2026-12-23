@@ -16,6 +16,7 @@ services:
     env_file: [{ path: .env, required: false }]
     environment:
       DATABASE_URL: postgresql://rightshelf:rightshelf@db:5432/rightshelf
+    extra_hosts: ["host.docker.internal:host-gateway"] # to reach a model server on this computer
     volumes: ["files:/srv/data", "models:/srv/models"]
     depends_on: { db: { condition: service_healthy } }
     healthcheck:
@@ -25,7 +26,7 @@ services:
     restart: unless-stopped
 
   web:
-    build: ./web
+    build: { context: ./web, args: { MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-50}" } }
     ports: ["127.0.0.1:3000:3000"]
     depends_on: { api: { condition: service_healthy } }
     restart: unless-stopped

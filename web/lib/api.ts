@@ -14,10 +14,10 @@ export type AssetDetail = Asset & { card_md: string; card_edited: boolean; can_e
 export type Source = { n: number; asset_id: string; title: string; kind: string; client: string; page: number | null; heading: string | null; body: string; why: string };
 export type Trace = {
   query: string; cutoff: number;
-  passages: { asset_id: string; title: string; heading: string | null; page: number | null; source: string; meaning: number | null; keyword: number | null; score: number; text: string }[];
+  passages: { asset_id: string; title: string; heading: string | null; page: number | null; source: string; meaning: number | null; keyword: number | null; score: number; relevant: boolean; text: string }[];
   images: { asset_id: string; score: number }[];
 };
-export type Message = { id?: number; role: "user" | "assistant"; content: string; sources: Source[]; trace?: Trace | null; engine?: string | null; hidden?: boolean; unsupported?: boolean; error?: string };
+export type Message = { id?: number; role: "user" | "assistant"; content: string; sources: Source[]; trace?: Trace | null; engine?: string | null; hidden?: boolean; unsupported?: boolean; state?: "done" | "stopped" | "failed"; error?: string };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {

@@ -1,8 +1,11 @@
 """What one person may not see must not leak through any route."""
 
 import json
+import re
 
 import pytest
+
+from app.main import app
 
 NOTE = b"# Launch plan\n\nThe secret launch code word is marmalade and the launch happens on 4 May 2027.\n"
 TEA = b"# Tea plan\n\nThe tea launch code word is bergamot and the tea launch happens on 9 June 2027.\n"
@@ -94,7 +97,20 @@ def test_a_project_of_another_client_is_refused(world):
     assert r.status_code == 403
 
 
-def test_admin_routes_need_an_admin(world):
-    t = world.sign_in("sea_editor")
-    assert t.get("/api/admin/users").status_code == 403
-    assert t.post("/api/admin/clients", json={"name": "Mine"}).status_code == 403
+def test_every_admin_route_needs_an_admin(world):
+    t, n = world.sign_in("sea_editor"), 0
+    for path, spec in app.openapi()["paths"].items():
+        if path.startswith("/api/admin"):
+            for method in spec:
+                url = re.sub(r"\{\w+\}", str(world.sea), path)
+                assert t.request(method, url, json={}).status_code == 403, f"{method} {path}"
+                n += 1
+    assert n >= 7
+
+
+def test_suggestions_only_name_files_a_person_can_open(world):
+    world.add("sea.md", NOTE)
+    world.add("tea.md", TEA, client=world.tea)
+    assert "Sea" in world.sign_in("sea_viewer").get("/api/suggestions").text
+    assert "Tea" not in world.sign_in("sea_viewer").get("/api/suggestions").text
+    assert world.sign_in("nobody").get("/api/suggestions").json() == []

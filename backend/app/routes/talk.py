@@ -1,7 +1,6 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import chat, search
@@ -74,11 +73,7 @@ def ask(body: Ask, user: User = Depends(current_user)):
         yield {"type": "start", "conversation_id": cv["id"]}
         yield from chat.answer(user, cv["id"], question, search.Filters(client_id=cv["client_id"]))
 
-    return StreamingResponse(
-        chat.sse(events()),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-    )
+    return chat.EventStream(events())
 
 
 @router.get("/suggestions")

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from .. import auth, engines
@@ -19,16 +19,10 @@ class PasswordChange(BaseModel):
 
 
 @router.post("/login")
-def login(body: Login, request: Request, response: Response):
-    token = auth.login(body.email, body.password, request.client.host if request.client else "")
-    response.set_cookie(
-        auth.COOKIE,
-        token,
-        max_age=settings.session_days * 86400,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
+def login(body: Login, response: Response, rightshelf_device: str | None = Cookie(None)):
+    token, device = auth.login(body.email, body.password, rightshelf_device)
+    for name, value, days in ((auth.COOKIE, token, settings.session_days), (auth.DEVICE, device, 365)):
+        response.set_cookie(name, value, max_age=days * 86400, httponly=True, samesite="lax", secure=settings.cookie_secure)
     return {"ok": True}
 
 
