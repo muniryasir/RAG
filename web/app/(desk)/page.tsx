@@ -1,0 +1,137 @@
+"use client";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useDesk } from "./layout";
+import { Upload } from "@/components/upload";
+import { api, preview, type Asset } from "@/lib/api";
+
+export default function Page() {
+  return <Suspense><Files /></Suspense>;
+}
+
+type Result = { items: Asset[]; total: number };
+
+function Files() {
+  const { places, reload } = useDesk();
+  const params = useSearchParams();
+  const router = useRouter();
+  const [result, setResult] = useState<Result>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState(params.get("q") ?? "");
+  const query = params.toString();
+  const q = params.get("q") ?? "";
+  const latest = useRef(0);
+
+  const go = useCallback((change: Record<string, string | null>) => {
+    const next = new URLSearchParams(query);
+    for (const [k, v] of Object.entries(change)) if (v) next.set(k, v); else next.delete(k);
+    router.push(`/${next.size ? `?${next}` : ""}`, { scroll: false });
+  }, [query, router]);
+
+  const load = useCallback(async (more = 0) => {
+    const ticket = ++latest.current;
+    setBusy(true);
+    try {
+      const r = await api<Result>(`/assets?${query}${query ? "&" : ""}offset=${more}`);
+      if (ticket !== latest.current) return; // an older search finished late
+      setResult((old) => (more && old ? { items: [...old.items, ...r.items], total: r.total } : r));
+      setError("");
+    } catch (e) {
+      if (ticket === latest.current) setError((e as Error).message);
+    }
+    if (ticket === latest.current) setBusy(false);
+  }, [query]);
+
+  useEffect(() => { setText(params.get("q") ?? ""); void load(); }, [load, params]);
+
+  // While files are being read, look again every few seconds.
+  const waiting = result?.items.some((a) => a.status === "queued" || a.status === "processing");
+  useEffect(() => {
+    if (!waiting || (result?.items.length ?? 0) > 60) return;
+    const t = setTimeout(() => load(), 2500);
+    return () => clearTimeout(t);
+  }, [waiting, result, load]);
+
+  const client = places.find((p) => p.id === params.get("client_id"));
+  const project = client?.projects.find((p) => p.id === params.get("project_id"));
+  const canAdd = places.some((p) => p.role === "editor" || p.projects.some((x) => x.role === "editor"));
+  const kind = params.get("kind");
+  const tag = params.get("tag");
+
+  return (
+    <div className="files">
+      <title>{`${project?.name ?? client?.name ?? "Files"} | Rightshelf`}</title>
+      <aside aria-label="Clients">
+        <button className="place" aria-pressed={!client} onClick={() => go({ client_id: null, project_id: null })}>
+          All clients <span>{places.reduce((n, p) => n + p.files, 0)}</span>
+        </button>
+        {places.map((p) => (
+          <div key={p.id}>
+            <button className="place" aria-pressed={client?.id === p.id && !project} onClick={() => go({ client_id: p.id, project_id: null })}>{p.name} <span>{p.files}</span></button>
+            {client?.id === p.id && p.projects.map((x) => (
+              <button key={x.id} className="place inner" aria-pressed={project?.id === x.id} onClick={() => go({ client_id: p.id, project_id: x.id })}>{x.name} <span>{x.files}</span></button>
+            ))}
+          </div>
+        ))}
+      </aside>
+
+      <section>
+        <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); go({ q: text.trim() || null }); }}>
+          <input type="search" value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value && q) go({ q: null }); }} placeholder="A bay from above, LT-207, no television…" aria-label="Search files by what they show or say" maxLength={300} />
+          <button className="primary">Search</button>
+        </form>
+        <div className="bar">
+          <div className="choice" role="group" aria-label="Kind of file">
+            {([[null, "Everything"], ["image", "Images"], ["document", "Documents"]] as const).map(([v, name]) => (
+              <button key={name} aria-pressed={kind === v} onClick={() => go({ kind: v })}>{name}</button>
+            ))}
+          </div>
+          {tag && <button className="tag on" onClick={() => go({ tag: null })} aria-label={`Remove the tag ${tag}`}>{tag} ×</button>}
+          <p className="count" role="status">
+            {result && !busy ? (q ? `${result.total} ${result.total === 1 ? "match" : "matches"} for “${q}”` : `${result.total} ${result.total === 1 ? "file" : "files"}`) : ""}
+          </p>
+          {canAdd && <Upload client={client?.id} project={project?.id} onAdded={() => { void load(); void reload(); }} />}
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {result?.items.length === 0 && (
+          <div className="empty">
+            {q ? <><h2>Nothing matches “{q}”</h2><p>Describe what the picture shows, or use a word from the document. {client && "You are searching one client only."}</p></>
+              : places.length === 0 ? <><h2>No clients yet</h2><p>You can&apos;t open any client&apos;s files yet. An admin can give you access.</p></>
+              : <><h2>No files here yet</h2><p>{canAdd ? "Add images, PDFs, Word files or notes, and they become searchable in a few seconds." : "Files will show up here when your agency adds them."}</p></>}
+          </div>
+        )}
+        <Sheet items={result?.items ?? []} searching={!!q} />
+        {result && !q && result.items.length < result.total && <button className="more" disabled={busy} onClick={() => load(result.items.length)}>Show more</button>}
+      </section>
+    </div>
+  );
+}
+
+/** A contact sheet: rows of frames at their own proportions, with the caption on the film edge. */
+function Sheet({ items, searching }: { items: Asset[]; searching: boolean }) {
+  return (
+    <ul className="sheet">
+      {items.map((a, i) => {
+        const ratio = a.kind === "image" ? Math.min(2.2, Math.max(0.62, (a.width ?? 4) / (a.height ?? 3))) : 0.95;
+        const ready = a.status === "ready";
+        return (
+          <li key={a.id} style={{ "--r": ratio } as React.CSSProperties} className={a.kind}>
+            <Link href={`/files/${a.id}`}>
+              <span className="frame">
+                {ready && (a.kind === "image" || a.mime === "application/pdf") ? <img src={preview(a.id)} alt="" loading="lazy" />
+                  : <span className="paper">{a.status === "failed" ? "Couldn't be read" : ready ? a.title : "Reading…"}</span>}
+                {searching && i === 0 && <svg className="ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 58C1 18 40 4 66 6c34 3 33 48 20 70C74 97 28 98 12 78 4 66 6 44 22 26" /></svg>}
+              </span>
+              <span className="edge"><b>{a.title}</b><small>{a.client}</small></span>
+              {searching && a.match && a.match.source === "document" && (
+                <q>{a.match.heading && <b>{a.match.heading} </b>}{a.match.body.replace(/\s+/g, " ").slice(0, 110)}{a.match.body.length > 110 && "…"}</q>
+              )}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

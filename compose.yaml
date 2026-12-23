@@ -1,0 +1,36 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: rightshelf
+      POSTGRES_PASSWORD: rightshelf # only reachable from the other two containers
+      POSTGRES_DB: rightshelf
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rightshelf -h 127.0.0.1"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: postgresql://rightshelf:rightshelf@db:5432/rightshelf
+    volumes: ["files:/srv/data", "models:/srv/models"]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+
+volumes:
+  db:
+  files:
+  models:

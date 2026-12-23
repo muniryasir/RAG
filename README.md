@@ -1,0 +1,104 @@
+# Rightshelf
+
+A file library for media, advertising and production agencies. Every image and document gets a short Markdown card, and the whole library can be searched and questioned in plain language. Every answer links to the file and page it came from.
+
+![Search results for "teapot" in the demo library](docs/search.png)
+
+## The problem
+
+An agency's files live in folders named `final_v3`. The photo is in one place, the contract that says where it may be used is in another, and the person who knew has left. Search by file name finds neither.
+
+## What it does
+
+- **Finds images by what they show.** Search for "teapot" and the photo named `DSC_0042.jpg` comes up, without anyone tagging it.
+- **Reads documents, including scans.** PDF, Word, Markdown and text. Pages without a text layer go through OCR.
+- **Writes a Markdown card for each file**, with a title, tags and a description. People can edit it, and the search follows the edit at once.
+- **Answers questions with sources.** Contracts are split by clause, so an answer can point to "2. Permitted Media" on page 1.
+- **Says when it doesn't know.** If no passage is relevant enough, it says so. The language model isn't even called.
+- **Keeps clients apart.** Each person can view or edit a whole client or a single project. The rule is part of every database query, so a hidden file can't leak through search, chat, previews or old conversations.
+- **Shows its work.** "How this was found" lists the passages it considered and the score of each one.
+
+![An answer with its sources](docs/answer.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Upload
+    F[File] --> X[Read text<br/>OCR for scans] --> P[Split by clause<br/>and heading] --> V[(PostgreSQL<br/>text, vectors)]
+    F --> I[Image vector] --> V
+    X --> C[Markdown card] --> V
+  end
+  subgraph Question
+    Q[Question] --> A{Files this<br/>person may see} --> S[Search by meaning<br/>+ by keyword] --> R[Merge and<br/>re-rank] --> G{Relevant<br/>enough?}
+    G -- yes --> L[Answer with<br/>checked citations]
+    G -- no --> N[Not found]
+  end
+  V --> S
+```
+
+| Part | Built with |
+|---|---|
+| Web app | Next.js, React, TypeScript, plain CSS |
+| API and file processing | Python, FastAPI, Tesseract, PDFium |
+| Database, search and job queue | PostgreSQL with pgvector |
+| Search models, on the CPU | BGE small (text), CLIP (images), MiniLM (re-ranking), through ONNX |
+| Answers | Claude, OpenAI, any OpenAI-compatible server such as Ollama, or offline quotes |
+
+Some decisions worth explaining:
+
+- **Access is checked inside the search query, not after it.** Filtering the results afterwards would return too few of them and could reveal that a hidden file exists.
+- **Exact vector search instead of an approximate index.** An approximate index picks its candidates before the access rule applies, so someone who sees few files can get nothing back. Exact search is always right, and quick enough for a library of this size.
+- **Two searches, then a re-ranker.** Meaning finds "can we show it on TV" in a clause about broadcasting. Keywords find the product code LT-207. The re-ranker reads both lists against the question.
+- **PostgreSQL is also the job queue.** One less service to run, and an upload survives a restart.
+- **Citations are checked.** A number that doesn't match a source is removed, and an answer without any source is flagged.
+
+## Run it
+
+You need [Docker](https://docs.docker.com/get-docker/).
+
+```sh
+docker compose up --build -d
+docker compose exec api python -m app.cli demo
+```
+
+The second command loads the demo agency and prints four sign-ins with different access. Then open http://localhost:3000. The first start downloads the search models (about 0.8 GB).
+
+It works without any key: answers are then quotes from the files. For written answers, copy `.env.example` to `.env`, set `ANSWER_ENGINE` and a key, and run `docker compose up -d` again. When an engine is set, the passages that match a question, the text of new documents and small copies of new images are sent to it.
+
+To start with an empty library instead, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` before the first start.
+
+<details>
+<summary>Without Docker</summary>
+
+You need Python 3.12 or newer, Node 22, Tesseract, and PostgreSQL 15 or newer with pgvector.
+
+```sh
+createdb rightshelf   # and set DATABASE_URL in .env
+cd backend
+pip install -e . --group dev
+python -m app.cli demo
+uvicorn app.main:app --port 8000
+```
+
+```sh
+cd web
+npm install
+npm run dev
+```
+</details>
+
+## Tests
+
+```sh
+cd backend
+TEST_DATABASE_URL=postgresql://user:password@localhost/rightshelf_test python -m pytest
+```
+
+They use a real database and the real search models. They cover access for every route and role, OCR, image search, card edits, sessions, and both language model APIs against a pretend server. The test database is wiped on each run.
+
+## Limits
+
+- Text search works best in English.
+- Answers about usage rights are a pointer to the right clause, not legal advice.
+- The built-in image recognition uses a fixed list of about 100 subjects. With a language model connected, cards get a proper description.

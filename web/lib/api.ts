@@ -1,0 +1,82 @@
+export type Me = { id: string; email: string; name: string; is_admin: boolean; engine: string };
+export type Role = "viewer" | "editor" | null;
+export type Project = { id: string; name: string; role: Role; files: number };
+export type Place = { id: string; name: string; role: Role; files: number; projects: Project[] };
+export type Asset = {
+  id: string; title: string; filename: string; kind: "image" | "document"; mime: string; size: number;
+  width: number | null; height: number | null; pages: number | null; ocr_pages: number; tags: string[];
+  status: "queued" | "processing" | "ready" | "failed"; error: string | null;
+  client_id: string; project_id: string | null; client: string; project: string | null; created_at: string; updated_at: string;
+  match?: { page: number | null; heading: string | null; body: string; source: string } | null; looks_like?: boolean;
+};
+export type Passage = { id: number; page: number | null; heading: string | null; body: string };
+export type AssetDetail = Asset & { card_md: string; card_edited: boolean; can_edit: boolean; passages: Passage[]; uploaded_by: string | null };
+export type Source = { n: number; asset_id: string; title: string; kind: string; client: string; page: number | null; heading: string | null; body: string; why: string };
+export type Trace = {
+  query: string; cutoff: number;
+  passages: { asset_id: string; title: string; heading: string | null; page: number | null; source: string; meaning: number | null; keyword: number | null; score: number; text: string }[];
+  images: { asset_id: string; score: number }[];
+};
+export type Message = { id?: number; role: "user" | "assistant"; content: string; sources: Source[]; trace?: Trace | null; engine?: string | null; hidden?: boolean; unsupported?: boolean; error?: string };
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const HEAD = { "X-Requested-With": "rightshelf" };
+
+async function fail(r: Response): Promise<never> {
+  let text = r.status >= 500 ? "The server had a problem. Try again in a moment." : "That didn't work.";
+  try {
+    const d = (await r.json()).detail;
+    if (typeof d === "string") text = d;
+    else if (Array.isArray(d) && d[0]) text = `Check the ${d[0].loc?.at(-1) ?? "form"}: ${String(d[0].msg).toLowerCase()}.`;
+  } catch {}
+  if (r.status === 401 && location.pathname !== "/login") {
+    location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+  }
+  throw new ApiError(r.status, text);
+}
+
+export async function api<T = unknown>(path: string, options: { method?: string; json?: unknown; body?: FormData; signal?: AbortSignal } = {}): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(`/api${path}`, {
+      method: options.method ?? (options.json || options.body ? "POST" : "GET"),
+      headers: options.json ? { ...HEAD, "Content-Type": "application/json" } : HEAD,
+      body: options.json ? JSON.stringify(options.json) : options.body,
+      signal: options.signal,
+    });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError(0, "The server can't be reached. Check your connection.");
+  }
+  return r.ok ? r.json() : fail(r);
+}
+
+/** Sends a question and calls `on` for each event while the answer is written. */
+export async function ask(json: object, on: (e: any) => void, signal: AbortSignal) {
+  const r = await fetch("/api/ask", { method: "POST", headers: { ...HEAD, "Content-Type": "application/json" }, body: JSON.stringify(json), signal });
+  if (!r.ok || !r.body) return fail(r);
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop()!;
+    for (const p of parts) if (p.startsWith("data: ")) on(JSON.parse(p.slice(6)));
+  }
+}
+
+export const preview = (id: string, options = "") => `/api/assets/${id}/preview${options}`;
+
+export function fileSize(n: number) {
+  return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+export function day(iso: string) {
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
