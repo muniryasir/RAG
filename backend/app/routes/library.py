@@ -12,6 +12,7 @@ from ..auth import User, current_user
 from ..config import settings
 from ..db import conn
 from ..ingest import cards, extract, index, worker
+from ..rights import check, store
 
 router = APIRouter(tags=["library"])
 LIST = (
@@ -86,7 +87,7 @@ def list_assets(
             items = [{**by_id[r["id"]], "match": r["match"], "looks_like": r["looks_like"]} for r in ranked if r["id"] in by_id]
             if tag:
                 items = [i for i in items if tag in i["tags"]]
-            return {"items": items[offset : offset + limit], "total": len(items)}
+            return {"items": _mark(c, user, items[offset : offset + limit]), "total": len(items)}
         more, extra = filters.sql()
         if tag:
             more += " AND %(tag)s = ANY(a.tags)"
@@ -96,7 +97,15 @@ def list_assets(
             f"SELECT {LIST} {JOINS} WHERE {see}{more} ORDER BY a.created_at DESC, a.id LIMIT %(limit)s OFFSET %(offset)s",
             p,
         ).fetchall()
-    return {"items": items, "total": total}
+        return {"items": _mark(c, user, items), "total": total}
+
+
+def _mark(c, user: User, items: list[dict]) -> list[dict]:
+    """Adds the rights mark to each image."""
+    known = store.for_images(c, user, [i["id"] for i in items if i["kind"] == "image"])
+    for i in items:
+        i["rights"] = check.status(*known[i["id"]]) if i["id"] in known else None
+    return items
 
 
 @router.post("/assets", status_code=201)
@@ -171,6 +180,7 @@ def edit_card(asset_id: UUID, body: CardEdit, user: User = Depends(current_user)
         if not saved:  # someone started a new reading in the meantime
             raise HTTPException(409, "This file is being processed again. Try again in a moment.")
         index.store(c, asset_id, "card", chunks, vectors)
+        store.link(c, a["client_id"])  # a contract may name the new title
     return {"card_md": card, "title": title, "tags": tags}
 
 

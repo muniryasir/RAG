@@ -2,11 +2,26 @@ export type Me = { id: string; email: string; name: string; is_admin: boolean; e
 export type Role = "viewer" | "editor" | null;
 export type Project = { id: string; name: string; role: Role; files: number };
 export type Place = { id: string; name: string; role: Role; files: number; projects: Project[] };
+export type Mark = { state: "none" | "hidden" | "draft" | "upcoming" | "expired" | "soon" | "active"; until: string | null };
+export type Clause = { page: number | null; heading: string | null; quote: string };
+export type Allow = "yes" | "no" | "ask";
+export type Licence = {
+  document_id: string; title?: string; kind: "licence" | "release"; licensor: string | null; starts: string | null; ends: string | null;
+  perpetual: boolean; exclusive: boolean | null; credit: string | null; channels: Record<string, Allow>; territories: string[];
+  restrictions: string; evidence: Record<string, Clause>; engine: string; dismissed: boolean; confirmed: boolean; confirmed_at: string | null; confirmed_by?: string | null;
+};
+export type Reason = { verdict: Allow; text: string; document_id: string | null; title: string | null; clause: Clause | null };
+export type Verdict = { verdict: Allow | "none"; reasons: Reason[]; notes: Reason[] };
+export const CHANNELS: Record<string, string> = {
+  website: "Website", social: "Social media", email: "Email", online_ads: "Online ads and video", print: "Print", packaging: "Packaging",
+  outdoor: "Billboards and posters", tv: "Television", cinema: "Cinema", radio: "Radio", editorial: "Editorial",
+};
 export type Asset = {
   id: string; title: string; filename: string; kind: "image" | "document"; mime: string; size: number;
   width: number | null; height: number | null; pages: number | null; ocr_pages: number; tags: string[];
   status: "queued" | "processing" | "ready" | "failed"; error: string | null;
   client_id: string; project_id: string | null; client: string; project: string | null; created_at: string; updated_at: string;
+  rights?: Mark | null;
   match?: { page: number | null; heading: string | null; body: string; source: string } | null; looks_like?: boolean;
 };
 export type Passage = { id: number; page: number | null; heading: string | null; body: string };

@@ -14,6 +14,7 @@ from . import engines, models, search
 from .access import visible
 from .auth import User
 from .db import conn
+from .rights import answer as ruled
 
 MAX_SOURCES = 8
 MAX_PHOTOS = 4
@@ -199,13 +200,15 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
     query = _standalone(question, past)
     with conn() as c:
         found = search.find(c, user, query, filters)
-        sources = _evidence(c, user, found)
+        ruling = ruled.answer(c, user, query, filters.client_id)
+        sources = ruling[1] if ruling else _evidence(c, user, found)
     trace = _trace(found, query)
+    engine = "rules" if ruling else engines.label()
     yield {"type": "sources", "sources": sources, "trace": trace}
 
     text, state = "", "stopped"
     try:
-        for piece in _write(question, query, past, sources):
+        for piece in [ruling[0]] if ruling else _write(question, query, past, sources):
             text += piece
             yield {"type": "text", "text": piece}
         state = "done"
@@ -220,7 +223,7 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
                 saved = c.execute(
                     "INSERT INTO messages (conversation_id, role, content, sources, trace, engine, state, unsupported)"
                     " SELECT id, 'assistant', %s, %s, %s, %s, %s, %s FROM conversations WHERE id = %s RETURNING id",
-                    (text, Jsonb(sources), Jsonb(trace), engines.label(), state, unsupported, conversation_id),
+                    (text, Jsonb(sources), Jsonb(trace), engine, state, unsupported, conversation_id),
                 ).fetchone()
                 c.execute("UPDATE conversations SET updated_at = now() WHERE id = %s", (conversation_id,))
     if text and state == "done":
@@ -229,7 +232,7 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
             "id": saved and saved["id"],
             "text": text,
             "used": used,
-            "engine": engines.label(),
+            "engine": engine,
             "unsupported": unsupported,
         }
 

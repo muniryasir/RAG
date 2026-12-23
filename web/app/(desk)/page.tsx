@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "./layout";
+import { MarkLine } from "@/components/rights";
 import { Upload } from "@/components/upload";
 import { api, preview, type Asset } from "@/lib/api";
 
@@ -124,7 +125,7 @@ function Sheet({ items, searching }: { items: Asset[]; searching: boolean }) {
                   : <span className="paper">{a.status === "failed" ? "Couldn't be read" : ready ? a.title : "Reading…"}</span>}
                 {searching && i === 0 && <svg className="ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 58C1 18 40 4 66 6c34 3 33 48 20 70C74 97 28 98 12 78 4 66 6 44 22 26" /></svg>}
               </span>
-              <span className="edge"><b>{a.title}</b><small>{a.client}</small></span>
+              <span className="edge"><b>{a.title}</b><small>{a.client}</small>{a.rights && ready && <MarkLine mark={a.rights} />}</span>
               {searching && a.match && a.match.source === "document" && (
                 <q>{a.match.heading && <b>{a.match.heading} </b>}{a.match.body.replace(/\s+/g, " ").slice(0, 110)}{a.match.body.length > 110 && "…"}</q>
               )}

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useDesk } from "../../layout";
+import { ContractRights, ImageRights } from "@/components/rights";
 import { api, day, fileSize, preview, type AssetDetail } from "@/lib/api";
 import { Markdown, cardBody } from "@/lib/markdown";
 
@@ -103,7 +104,8 @@ function File() {
             {a.can_edit && !waiting && a.card_md && <button onClick={() => setDraft(a.card_md)}>Edit card</button>}
           </>
         )}
-        <dl>
+        {a.status === "ready" && (a.kind === "image" ? <ImageRights id={id} version={a.updated_at} /> : <ContractRights id={id} version={a.updated_at} canEdit={a.can_edit} />)}
+        <dl className="facts">
           <dt>File</dt><dd><a href={`/api/assets/${id}/file`}>{a.filename}</a>, {fileSize(a.size)}</dd>
           {a.width && <><dt>Size</dt><dd>{a.width} × {a.height} pixels</dd></>}
           {a.pages && <><dt>Pages</dt><dd>{a.pages}{a.ocr_pages > 0 && `, ${a.ocr_pages === a.pages ? "all" : a.ocr_pages} read from a scan`}</dd></>}

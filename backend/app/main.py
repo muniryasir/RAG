@@ -12,7 +12,7 @@ from . import db
 from .auth import COOKIE, MIN_PASSWORD, hash_password, same_site, session_user
 from .config import settings
 from .ingest import worker
-from .routes import admin, library, session, talk
+from .routes import admin, library, rights, session, talk
 
 if settings.admin_password and len(settings.admin_password) < MIN_PASSWORD:
     sys.exit(f"ADMIN_PASSWORD needs at least {MIN_PASSWORD} characters. Change it in .env and start again.")
@@ -91,7 +91,7 @@ app = FastAPI(
     redoc_url=None,
 )
 app.add_middleware(CheckBodyFirst)
-for r in (session.router, library.router, talk.router, admin.router):
+for r in (session.router, library.router, rights.router, talk.router, admin.router):
     app.include_router(r, prefix="/api")
 
 

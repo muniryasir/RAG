@@ -1,14 +1,25 @@
 # Rightshelf
 
-A file library for media, advertising and production agencies. Every image and document gets a short Markdown card, and the whole library can be searched and questioned in plain language. Every answer links to the file and page it came from.
+A file library for media, advertising and production agencies that knows what may be used where. It reads the contracts, links them to the images they cover, and answers questions like "Can we use the bay photo in a TV ad in the UK in March?" with the clause that decides it.
 
-![Search results for "teapot" in the demo library](docs/search.png)
+![An answer that says no, with the clauses behind it](docs/answer.png)
 
 ## The problem
 
 An agency's files live in folders named `final_v3`. The photo is in one place, the contract that says where it may be used is in another, and the person who knew has left. Search by file name finds neither.
 
 ## What it does
+
+**Usage rights**
+
+- **Reads licences and releases.** Who granted what, for which uses, where and until when, each with the sentence that says so.
+- **A person confirms every reading.** Until then, nothing shows as licensed.
+- **Marks every image** as licensed, ending soon, ended or without a licence.
+- **Checks a planned use** by channel, country and dates, and quotes the clauses for and against.
+
+![Every image by its rights](docs/rights.png)
+
+**The library**
 
 - **Finds images by what they show.** Search for "teapot" and the photo named `DSC_0042.jpg` comes up, without anyone tagging it.
 - **Reads documents, including scans.** PDF, Word, Markdown and text. Pages without a text layer go through OCR.
@@ -18,7 +29,7 @@ An agency's files live in folders named `final_v3`. The photo is in one place, t
 - **Keeps clients apart.** Each person can view or edit a whole client or a single project. The rule is part of every database query, so a hidden file can't leak through search, chat, previews or old conversations.
 - **Shows its work.** "How this was found" lists the passages it considered and the score of each one.
 
-![An answer with its sources](docs/answer.png)
+![Search results for "teapot"](docs/search.png)
 
 ## How it works
 
@@ -47,6 +58,9 @@ flowchart LR
 
 Some decisions worth explaining:
 
+- **A language model never decides whether an image may be used.** It can help to read a contract, but only values it can back with the contract's own words are kept, and a person confirms them. From there, plain rules give the same answer every time.
+- **What a contract doesn't grant counts as a no**, and what it leaves unclear as "check first". A photographer's licence is needed for a yes, and a release from an owner can still block it.
+- **A contract you can't open is mentioned, not quoted.** Otherwise the app would either leak its terms or wrongly say that there is no licence.
 - **Access is checked inside the search query, not after it.** Filtering the results afterwards would return too few of them and could reveal that a hidden file exists.
 - **Exact vector search instead of an approximate index.** An approximate index picks its candidates before the access rule applies, so someone who sees few files can get nothing back. Exact search is always right, and quick enough for a library of this size.
 - **Two searches, then a re-ranker.** Meaning finds "can we show it on TV" in a clause about broadcasting. Keywords find the product code LT-207. The re-ranker reads both lists against the question.
@@ -110,10 +124,10 @@ cd backend
 TEST_DATABASE_URL=postgresql://user:password@localhost/rightshelf_test python -m pytest
 ```
 
-They use a real database and the real search models. They cover who can open, change and find each file, admin routes, OCR, image search, card edits, sign-in limits, stopped and failed answers, and both language model APIs against a pretend server. The test database is wiped on each run and needs the `vector` extension.
+They use a real database and the real search models. They cover the rights decisions and contract reading, who can open, change and find each file, admin routes, OCR, image search, card edits, sign-in limits, stopped and failed answers, and both language model APIs against a pretend server. The test database is wiped on each run and needs the `vector` extension.
 
 ## Limits
 
 - Text search works best in English.
-- Answers about usage rights are a pointer to the right clause, not legal advice.
+- The rights check compares a plan with the recorded contracts. It isn't legal advice, and the automatic reading works on contracts in English.
 - The built-in image recognition uses a fixed list of about 100 subjects. With a language model connected, cards get a proper description.

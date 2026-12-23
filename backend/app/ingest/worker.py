@@ -5,6 +5,7 @@ import threading
 
 from .. import models, storage
 from ..db import conn
+from ..rights import store
 from . import cards, extract, index
 from .chunk import split
 
@@ -61,6 +62,7 @@ def process(asset: dict) -> None:
     card_vectors = index.embed(card_chunks, asset["title"])
     doc_chunks = split(got.pages) if asset["kind"] == "document" else []
     doc_vectors = index.embed(doc_chunks, asset["title"])
+    contract = store.draft(asset["title"], [vars(ch) for ch in doc_chunks])
 
     with conn() as c:
         # Skip if someone deleted the file while it was being read. Cards can't be edited until it is ready.
@@ -73,11 +75,14 @@ def process(asset: dict) -> None:
                 "INSERT INTO image_vectors VALUES (%s, %s) ON CONFLICT (asset_id) DO UPDATE SET embedding = excluded.embedding",
                 (asset["id"], vector),
             )
+        if asset["kind"] == "document":
+            store.save_draft(c, asset["id"], contract)
         c.execute(
             "UPDATE assets SET status = 'ready', error = NULL, card_md = %s, tags = %s, width = %s, height = %s,"
             " pages = %s, ocr_pages = %s, updated_at = now() WHERE id = %s",
             (card, tags, got.width, got.height, got.page_count, sum(p.ocr for p in got.pages), asset["id"]),
         )
+        store.link(c, c.execute("SELECT client_id FROM assets WHERE id = %s", (asset["id"],)).fetchone()["client_id"])
 
 
 def _renew(asset_id, done: threading.Event) -> None:
