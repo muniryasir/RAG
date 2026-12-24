@@ -150,7 +150,9 @@ def asset(asset_id: UUID, user: User = Depends(current_user)):
         a["versions"] = (
             a["can_edit"]
             and c.execute(
-                "SELECT v.version, v.filename, v.size, v.replaced_at, u.name AS uploaded_by FROM asset_versions v"
+                "SELECT v.version, v.filename, v.size, v.replaced_at, u.name AS uploaded_by,"
+                " (SELECT count(*) FROM share_assets sa JOIN shares s ON s.id = sa.share_id WHERE sa.asset_id = v.asset_id"
+                "  AND sa.version = v.version AND s.expires_at > now()) AS links FROM asset_versions v"
                 " LEFT JOIN users u ON u.id = v.uploaded_by WHERE v.asset_id = %s ORDER BY v.version DESC",
                 (asset_id,),
             ).fetchall()

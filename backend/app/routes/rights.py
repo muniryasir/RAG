@@ -134,6 +134,13 @@ def confirm(document_id: UUID, body: Licence, user: User = Depends(current_user)
             raise HTTPException(404, "This document has no rights record. Read it as a contract first.")
         if old["updated_at"] != body.updated_at:
             raise HTTPException(409, "Someone else changed this record while you had it open. Load the page again to see it.")
+        unread = c.execute(
+            "SELECT a.title FROM licence_assets la JOIN assets a ON a.id = la.asset_id"
+            " WHERE la.document_id = %s AND la.linked AND a.id = ANY(%s) AND a.status <> 'ready' LIMIT 1",
+            (document_id, body.images),
+        ).fetchone()
+        if unread:  # nobody has seen its new version yet
+            raise HTTPException(409, f"{unread['title']} is still being read. Load the page again in a moment.")
         new = body.model_dump(exclude={"images", "updated_at"})
         new["territories"], new["excluded"] = _places(new["territories"]), _places(new["excluded"])
         new["channels"] = {k: new["channels"].get(k, "ask") for k in CHANNELS}

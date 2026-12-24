@@ -222,7 +222,11 @@ def test_an_open_form_cannot_confirm_a_newer_file(world):
     before = form()
     late(t, f"/api/assets/{photo}/versions", "bay2.jpg", POT.read_bytes())
     assert t.put(f"/api/assets/{a}/licence", json=before).status_code == 409  # the picture is another one now
+    fresh = form()
+    assert t.put(f"/api/assets/{a}/licence", json=fresh).status_code == 409  # nobody has seen the new picture
     worker.drain()
+    before = form()
+    assert t.put(f"/api/assets/{a}/licence", json=before).status_code == 200
     before = form()
     late(t, f"/api/assets/{a}/versions", "v2.pdf", (FILES / "larkmere-tea/Editorial licence Bee on thistle.pdf").read_bytes())
     assert t.put(f"/api/assets/{a}/licence", json=before).status_code == 409  # not read yet
@@ -287,6 +291,7 @@ def test_a_link_keeps_the_version_that_was_shared(world, link):
     with Image.open(POT) as im:
         assert (f["width"], f["height"]) == im.size
     assert out.get(f"/api/share/{token}/{a}/preview").content == first
+    assert t.get(f"/api/assets/{a}").json()["versions"][0]["links"] == 1
     t.delete(f"/api/assets/{a}/versions/1")
     assert out.get(f"/api/share/{token}").status_code == 404
     assert out.get("/api/share/abc").json()["detail"].startswith("This link has ended")
@@ -323,3 +328,15 @@ def test_plain_pictures_do_not_look_alike(world):
         Image.new("RGB", (400, 300), colour).save(buf, "PNG")
         ids.append(world.add(f"{colour}.png", buf.getvalue()))
     assert world.sign_in("admin").get(f"/api/assets/{ids[0]}").json()["alike"] == []
+
+
+def test_reading_a_file_again_does_not_end_its_links(world, link):
+    a, b, t, token = link
+    assert t.post(f"/api/assets/{a}/reprocess").status_code == 200
+    assert TestClient(app).get(f"/api/share/{token}").status_code == 200
+    assert t.post("/api/shares", json={"title": "x", "asset_ids": [a, b]}).status_code == 409  # not while it is being read
+
+
+def test_old_windows_text_is_not_taken_for_audio(world):
+    a = world.add("n.txt", "ÿñP gives the marmalade its colour.".encode("cp1252"))
+    assert world.sign_in("admin").get(f"/api/assets/{a}").json()["kind"] == "document"

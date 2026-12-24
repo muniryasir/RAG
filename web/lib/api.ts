@@ -25,7 +25,7 @@ export type Asset = {
   match?: { page: number | null; heading: string | null; body: string; source: string; at?: number | null } | null; looks_like?: boolean;
 };
 export type Passage = { id: number; page: number | null; heading: string | null; body: string; at_seconds: number | null };
-export type Version = { version: number; filename: string; size: number; replaced_at: string; uploaded_by: string | null };
+export type Version = { version: number; filename: string; size: number; replaced_at: string; uploaded_by: string | null; links: number };
 export type AssetDetail = Asset & {
   versions: Version[]; alike: { id: string; title: string; client: string; same: boolean }[]; card_md: string; card_edited: boolean; can_edit: boolean; passages: Passage[]; uploaded_by: string | null };
 export type Source = { n: number; asset_id: string; title: string; kind: string; client: string; page: number | null; heading: string | null; body: string; why: string; source?: string; at?: number | null };

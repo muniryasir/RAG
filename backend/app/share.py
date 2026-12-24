@@ -27,6 +27,8 @@ def make(c, user: User, title: str, asset_ids: list[UUID], days: int, download: 
     ok = c.execute(f"SELECT count(*) AS n FROM assets a WHERE a.id = ANY(%(ids)s) AND {edit}", {"ids": ids, **p}).fetchone()["n"]
     if ok != len(ids):
         raise HTTPException(403, "You can only share files that you can edit.")
+    if c.execute("SELECT 1 FROM assets WHERE id = ANY(%s) AND status <> 'ready' LIMIT 1", (ids,)).fetchone():
+        raise HTTPException(409, "One of these files is still being read or couldn't be read. Leave it out, or try again in a moment.")
     token = secrets.token_urlsafe(24)
     share = c.execute(
         "INSERT INTO shares (token_hash, title, download, created_by, expires_at)"
@@ -58,7 +60,7 @@ def opened(c, token: str) -> tuple[dict, list[dict]]:
         f"SELECT a.id, a.title, a.kind, {', '.join(f'CASE WHEN v.version IS NULL THEN a.{k} ELSE v.{k} END AS {k}' for k in _OF_VERSION)}"
         " FROM share_assets sa JOIN assets a ON a.id = sa.asset_id"
         " LEFT JOIN asset_versions v ON v.asset_id = a.id AND v.version = sa.version"
-        " WHERE sa.share_id = %(s)s AND (v.version IS NOT NULL OR (a.version = sa.version AND a.status = 'ready'))"
+        " WHERE sa.share_id = %(s)s AND (v.version IS NOT NULL OR a.version = sa.version)"
         f" AND {edit} ORDER BY sa.ord",
         {"s": s["id"], **p},
     ).fetchall()

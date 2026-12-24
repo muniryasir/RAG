@@ -74,13 +74,14 @@ def sniff(path: Path, filename: str) -> tuple[str, str]:
         raise Unreadable("That image has too many pixels.") from e
     except Exception:  # noqa: S110 - not an image, so try text
         pass
+    text = Path(filename).suffix.lower() in (".txt", ".md", ".markdown", ".csv")
+    if text and b"\0" not in head:  # some letters of old Windows texts look like the start of an MP3
+        return "document", "text/plain"
     if media.looks_like_media(head) and (rec := media.probe(path)):
         if rec.duration > media.MAX_HOURS * 3600:
             raise Unreadable(f"Recordings can be up to {media.MAX_HOURS} hours long.")
         return rec.kind, rec.mime
-    if Path(filename).suffix.lower() in (".txt", ".md", ".markdown", ".csv") and (
-        b"\0" not in head or head[:2] in (b"\xff\xfe", b"\xfe\xff")
-    ):
+    if text and head[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return "document", "text/plain"
     raise Unreadable(
         "This file can't be read. Use JPEG, PNG, WebP, GIF or TIFF images, MP4, MOV, WebM, MKV, AVI, WMV or MPG video,"
@@ -277,9 +278,8 @@ def fingerprint(path: Path) -> str | None:
     with Image.open(path) as im:
         small = ImageOps.exif_transpose(im).convert("L").resize((9, 8), Image.LANCZOS)
     px = small.tobytes()
-    if max(px) - min(px) < 12:
-        return None
-    return "".join("1" if px[r * 9 + c] < px[r * 9 + c + 1] else "0" for r in range(8) for c in range(8))
+    bits = "".join("1" if px[r * 9 + c] < px[r * 9 + c + 1] else "0" for r in range(8) for c in range(8))
+    return bits if max(px) - min(px) >= 12 and 4 <= bits.count("1") <= 60 else None
 
 
 def read(path: Path, kind: str, mime: str) -> Extracted:

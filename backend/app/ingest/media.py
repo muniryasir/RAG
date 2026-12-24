@@ -77,7 +77,7 @@ def _measure(path: Path) -> float:
         timeout=300,
     )
     times = [float(t) for t in r.stdout.decode().replace(",", " ").split() if t[:1].isdigit()]
-    return max(times, default=0.0)
+    return max(times) - min(times) if times else 0.0  # a cut from a live stream may start at any time
 
 
 def frame(path: Path, at: float, dest: Path, size: int = 900) -> bool:

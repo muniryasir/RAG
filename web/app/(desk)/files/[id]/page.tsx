@@ -163,7 +163,7 @@ function Versions({ a, busy, run, load }: { a: AssetDetail; busy: boolean; run: 
         {a.versions.map((v) => (
           <li key={v.version}><a href={`/api/assets/${a.id}/versions/${v.version}/file`}>Version {v.version}</a><small>{v.filename}, replaced {day(v.replaced_at)}{v.uploaded_by && `, added by ${v.uploaded_by}`}</small>
             {a.can_edit && <button className="quiet" disabled={busy} onClick={() => run(async () => { await api(`/assets/${a.id}/versions/${v.version}/restore`, { method: "POST" }); await load(); })}>Bring back</button>}
-            {a.can_edit && <button className="quiet" disabled={busy} onClick={() => { if (confirm(`Delete version ${v.version} (${v.filename}) for good?`)) void run(async () => { await api(`/assets/${a.id}/versions/${v.version}`, { method: "DELETE" }); await load(); }); }}>Delete<span className="hidden"> version {v.version}</span></button>}</li>
+            {a.can_edit && <button className="quiet" disabled={busy} onClick={() => { if (confirm(`Delete version ${v.version} (${v.filename}) for good?${v.links ? ` ${v.links} shared ${v.links === 1 ? "link shows" : "links show"} this version and will no longer show it.` : ""}`)) void run(async () => { await api(`/assets/${a.id}/versions/${v.version}`, { method: "DELETE" }); await load(); }); }}>Delete<span className="hidden"> version {v.version}</span></button>}</li>
         ))}
       </ul>
       {a.can_edit && <label className="button">Add a new version<input type="file" className="hidden" disabled={busy} onChange={(e) => { add(e.target.files); e.target.value = ""; }} /></label>}

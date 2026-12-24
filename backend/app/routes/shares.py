@@ -10,7 +10,7 @@ from ..db import conn
 from ..files import send_original, send_preview
 
 router = APIRouter(tags=["shares"])
-Token = Annotated[str, Path(max_length=100)]
+Token = Annotated[str, Path()]
 
 
 class NewShare(BaseModel):
