@@ -27,6 +27,7 @@ An agency's files live in folders named `final_v3`. The photo is in one place, t
 - **Writes a Markdown card for each file**, with a title, tags and a description. People can edit it, and the search follows the edit at once.
 - **Answers questions with sources.** Contracts are split by clause, so an answer can point to "2. Permitted Media" on page 1.
 - **Says when it doesn't know.** If no passage is relevant enough, it says so. The language model isn't even called.
+- **Asks where the files are.** The chat sits beside the files. It answers from the file you opened, the files you chose, a client or everything, and each conversation is kept with its files.
 - **Keeps clients apart.** Each person can view or edit a whole client or a single project. The rule is part of every database query, so a hidden file can't leak through search, chat, previews or old conversations.
 - **Keeps every version.** A new version replaces the file and the old one can be restored. A contract that changed has to be confirmed again, and links keep showing the version that was shared.
 - **Points out copies.** Adding a file that is already there says so, and each picture shows the ones that look like it.

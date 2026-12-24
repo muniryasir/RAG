@@ -4,6 +4,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "../../layout";
 import { ContractRights, ImageRights } from "@/components/rights";
+import { Chat, useChat } from "@/components/chat";
 import { Player } from "@/components/player";
 import { api, clock, day, fileSize, preview, type AssetDetail } from "@/lib/api";
 import { Markdown, cardBody } from "@/lib/markdown";
@@ -27,6 +28,8 @@ function File() {
   const [missing, setMissing] = useState("");
   const [busy, setBusy] = useState(false);
   const [place, setPlace] = useState<string | null>(null); // where to move it, once chosen
+
+  const [asking, showChat] = useChat();
 
   const load = useCallback(() => api<AssetDetail>(`/assets/${id}`).then(setA, (e) => setMissing(e.message)), [id]);
   useEffect(() => { void load(); }, [load]);
@@ -79,7 +82,8 @@ function File() {
   const source = `/api/assets/${id}/file?inline=true&v=${a.version}`;
 
   return (
-    <div className="file">
+    <div className="desk" data-chat={asking}>
+    <div className="page"><div className="file">
       <title>{`${a.title} | Rightshelf`}</title>
       <div className="view">
         {a.status === "ready" && (a.kind === "image" || pdf) ? (
@@ -101,7 +105,7 @@ function File() {
       </div>
 
       <div className="card">
-        <h1>{a.title}</h1>
+        <div className="row between"><h1>{a.title}</h1><button className="ask-it" aria-expanded={asking} onClick={() => showChat(!asking)}>Ask</button></div>
         <p className="path"><Link href={`/?client_id=${a.client_id}`}>{a.client}</Link>{a.project && <> / <Link href={`/?client_id=${a.client_id}&project_id=${a.project_id}`}>{a.project}</Link></>}</p>
         {error && <p className="error" role="alert">{error}</p>}
         {draft !== null ? (
@@ -143,6 +147,9 @@ function File() {
           <details><summary>Text found in this file</summary><div className="reading">{a.passages.map((p) => <section key={p.id}>{p.heading && <h3>{p.heading}</h3>}<Markdown text={p.body} /></section>)}</div></details>
         )}
       </div>
+    </div></div>
+    {asking && <Chat close={() => { showChat(false); if (params.get("chat")) router.replace(`/files/${id}${params.get("page") ? `?page=${params.get("page")}` : ""}`, { scroll: false }); }}
+      subjects={[{ key: a.id, name: a.title, files: [{ id: a.id, kind: a.kind }] }, { key: a.client_id, name: a.client, client_id: a.client_id }]} />}
     </div>
   );
 }

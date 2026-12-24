@@ -23,7 +23,7 @@ export default function DeskLayout({ children }: { children: ReactNode }) {
   if (error) return <main className="blank"><p className="error" role="alert">{error}</p><button onClick={() => location.reload()}>Try again</button></main>;
   if (!me || !places) return <main className="blank" aria-busy="true" />;
 
-  const tabs: [string, string][] = [["/", "Files"], ["/rights", "Rights"], ["/ask", "Ask"], ["/shares", "Shared links"], ...(me.is_admin ? ([["/people", "Clients and people"]] as [string, string][]) : [])];
+  const tabs: [string, string][] = [["/", "Files"], ["/rights", "Rights"], ["/shares", "Shared links"], ...(me.is_admin ? ([["/people", "Clients and people"]] as [string, string][]) : [])];
   return (
     <Context value={{ me, places, reload }}>
       <a className="skip" href="#main">Skip to content</a>

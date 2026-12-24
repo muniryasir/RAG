@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useDesk } from "./layout";
 import { MarkLine } from "@/components/rights";
 import { Upload } from "@/components/upload";
+import { Chat, isQuestion, useChat, type Subject } from "@/components/chat";
 import { ShareBar } from "@/components/share";
 import { api, clock, preview, type Asset } from "@/lib/api";
 
@@ -96,8 +97,21 @@ function Files() {
   const kind = params.get("kind");
   const tag = params.get("tag");
 
+  const [asking, showChat] = useChat();
+  const [question, setQuestion] = useState<{ text: string; n: number }>();
+  const matches = q && result && !busy && result.items.length > 0 && result.items.length <= 20 ? result.items : [];
+  const files = (list: Asset[]) => list.map((a) => ({ id: a.id, kind: a.kind }));
+  const subjects: Subject[] = [
+    ...(picked?.length ? [{ key: `picked ${picked.map((a) => a.id)}`, name: picked.length === 1 ? picked[0].title : `${picked.length} chosen files`, files: files(picked) }] : []),
+    ...(project && client ? [{ key: project.id, name: `${client.name}: ${project.name}`, project_id: project.id }] : []),
+    ...(client ? [{ key: client.id, name: client.name, client_id: client.id }] : []),
+    { key: "all", name: "All files" },
+    ...(matches.length ? [{ key: `matches ${matches.map((a) => a.id)}`, name: `${matches.length === 1 ? "The match" : `The ${matches.length} matches`} for “${q}”`, files: files(matches) }] : []),
+  ];
+
   return (
-    <div className="files">
+    <div className="desk" data-chat={asking}>
+    <div className="page"><div className="files">
       <title>{`${project?.name ?? client?.name ?? "Files"} | Rightshelf`}</title>
       <aside aria-label="Clients">
         <button className="place" aria-pressed={!client} onClick={() => go({ client_id: null, project_id: null })}>
@@ -128,10 +142,13 @@ function Files() {
           <p className="count" role="status">
             {result && !busy ? (q ? `${result.total} ${result.total === 1 ? "match" : "matches"} for “${q}”` : `${result.total} ${result.total === 1 ? "file" : "files"}`) : result || error ? "" : q ? `Searching for “${q}”…${slow ? " The first search after a start takes longer." : ""}` : "Loading files…"}
           </p>
-          {canAdd && <button className="add" aria-pressed={!!picked} onClick={() => setPicked(picked ? null : [])}>{picked ? "Stop choosing" : "Share files"}</button>}
+          <button className="add" aria-expanded={asking} onClick={() => showChat(!asking)}>Ask</button>
+          <button className="add" aria-pressed={!!picked} onClick={() => setPicked(picked ? null : [])}>{picked ? "Stop choosing" : "Choose files"}</button>
           {canAdd && <Upload client={client?.id} project={project?.id} onAdded={() => { void load(); void reload(); }} />}
         </div>
-        {picked && <ShareBar picked={picked} clear={() => setPicked(null)} />}
+        {isQuestion(text) && <p className="hint suggest">This reads like a question. <button onClick={() => { showChat(true); setQuestion({ text: text.trim(), n: Date.now() }); }}>Ask this question</button></p>}
+        {picked && !canAdd && <p className="hint suggest">{picked.length ? `${picked.length} chosen.` : "Tick the files you want to ask about."}{picked.length > 0 && !asking && <> <button onClick={() => showChat(true)}>Ask about them</button></>}</p>}
+        {picked && canAdd && <ShareBar picked={picked} clear={() => setPicked(null)} />}
         {error && <p className="error" role="alert">{error}</p>}
         {result?.items.length === 0 && (
           <div className="empty">
@@ -144,6 +161,8 @@ function Files() {
         <Sheet items={(result ?? found?.result)?.items ?? []} stale={!result} searching={!!q} picked={picked} toggle={(a) => setPicked((p) => p && (p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : [...p, a]))} />
         {result && !q && result.items.length < result.total && <button className="more" disabled={busy} onClick={() => load(result.items.length)}>Show more</button>}
       </section>
+    </div></div>
+    {asking && <Chat subjects={subjects} question={question} close={() => { showChat(false); setQuestion(undefined); if (params.get("chat")) go({ chat: null }, true); }} />}
     </div>
   );
 }
