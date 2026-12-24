@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from .. import search, storage
@@ -147,11 +147,15 @@ def asset(asset_id: UUID, user: User = Depends(current_user)):
             (asset_id,),
         ).fetchall()
         by = c.execute("SELECT name FROM users WHERE id = %s", (a["uploaded_by"],)).fetchone()
-        a["versions"] = c.execute(
-            "SELECT v.version, v.filename, v.size, v.replaced_at, u.name AS uploaded_by FROM asset_versions v"
-            " LEFT JOIN users u ON u.id = v.uploaded_by WHERE v.asset_id = %s ORDER BY v.version DESC",
-            (asset_id,),
-        ).fetchall()
+        a["versions"] = (
+            a["can_edit"]
+            and c.execute(
+                "SELECT v.version, v.filename, v.size, v.replaced_at, u.name AS uploaded_by FROM asset_versions v"
+                " LEFT JOIN users u ON u.id = v.uploaded_by WHERE v.asset_id = %s ORDER BY v.version DESC",
+                (asset_id,),
+            ).fetchall()
+            or []
+        )
         see, p = visible(user)
         a["alike"] = c.execute(
             f"SELECT a.id, a.title, cl.name AS client, a.sha256 = %(sha)s AS same FROM assets a JOIN clients cl ON cl.id = a.client_id"
@@ -183,7 +187,7 @@ def edit_card(asset_id: UUID, body: CardEdit, user: User = Depends(current_user)
     vectors = index.embed(chunks, title)
     with conn() as c:
         saved = c.execute(
-            "UPDATE assets SET card_md = %s, title = %s, tags = %s, card_edited = true, updated_at = now()"
+            "UPDATE assets SET card_md = %s, title = %s, tags = %s, card_edited = true, card_version = version, updated_at = now()"
             " WHERE id = %s AND status IN ('ready', 'failed') RETURNING id",
             (card, title, tags, asset_id),
         ).fetchone()
@@ -246,14 +250,15 @@ def delete(asset_id: UUID, user: User = Depends(current_user)):
 
 
 @router.get("/assets/{asset_id}/file")
-def download(asset_id: UUID, inline: bool = False, user: User = Depends(current_user)):
+def download(request: Request, asset_id: UUID, inline: bool = False, user: User = Depends(current_user)):
     with conn() as c:
         a = get_asset(c, user, asset_id)
-    return send_original(a, inline)
+    return send_original(request, a, inline)
 
 
 @router.get("/assets/{asset_id}/preview")
 def preview(
+    request: Request,
     asset_id: UUID,
     size: Annotated[str, Query(pattern="^(thumb|large)$")] = "thumb",
     page: Annotated[int, Query(ge=1, le=settings.max_pages)] = 1,
@@ -261,7 +266,7 @@ def preview(
 ):
     with conn() as c:
         a = get_asset(c, user, asset_id)
-    return send_preview(a, size, page)
+    return send_preview(request, a, size, page)
 
 
 # Versions
@@ -297,14 +302,32 @@ def _replace(c, a: dict, new: dict, user: User) -> None:
     ).fetchone()
     if not ok:
         raise HTTPException(409, "This file is being processed or was just changed. Try again in a moment.")
-    old = {k: a[k] for k in ("filename", "mime", "size", "sha256", "storage_key", "uploaded_by", "version")}
+    old = {
+        k: a[k]
+        for k in ("filename", "mime", "size", "sha256", "storage_key", "uploaded_by", "version", "width", "height", "pages", "duration")
+    }
     c.execute(
-        "INSERT INTO asset_versions (asset_id, version, filename, mime, size, sha256, storage_key, uploaded_by)"
-        " VALUES (%(id)s, %(version)s, %(filename)s, %(mime)s, %(size)s, %(sha256)s, %(storage_key)s, %(uploaded_by)s)",
+        "INSERT INTO asset_versions (asset_id, version, filename, mime, size, sha256, storage_key, uploaded_by,"
+        " width, height, pages, duration)"
+        " VALUES (%(id)s, %(version)s, %(filename)s, %(mime)s, %(size)s, %(sha256)s, %(storage_key)s, %(uploaded_by)s,"
+        " %(width)s, %(height)s, %(pages)s, %(duration)s)",
         old | {"id": a["id"]},
     )
+    # Nothing may be found by, or answered from, what the old file said or showed.
+    c.execute("DELETE FROM chunks WHERE asset_id = %s AND (source = 'document' OR NOT %s)", (a["id"], a["card_edited"]))
+    c.execute("DELETE FROM image_vectors WHERE asset_id = %s", (a["id"],))
+    if not a["card_edited"]:
+        c.execute("UPDATE assets SET card_md = '', tags = '{}' WHERE id = %s", (a["id"],))
     # What someone confirmed was the old file. A new contract, or a new picture under an old contract, needs a new look.
-    c.execute("UPDATE licences SET confirmed_at = NULL, confirmed_by = NULL WHERE document_id = %s", (a["id"],))
+    # The new time also turns away a form that was opened before.
+    c.execute(
+        "UPDATE licences SET confirmed_at = NULL, confirmed_by = NULL, dismissed = false, updated_at = now() WHERE document_id = %s",
+        (a["id"],),
+    )
+    c.execute(
+        "UPDATE licences SET updated_at = now() WHERE document_id IN (SELECT document_id FROM licence_assets WHERE asset_id = %s)",
+        (a["id"],),
+    )
     c.execute("UPDATE licence_assets SET approved = false WHERE %s IN (document_id, asset_id)", (a["id"],))
 
 
@@ -331,10 +354,21 @@ def _version(c, asset_id: UUID, version: int) -> dict:
 
 
 @router.get("/assets/{asset_id}/versions/{version}/file")
-def download_version(asset_id: UUID, version: int, user: User = Depends(current_user)):
+def download_version(request: Request, asset_id: UUID, version: int, user: User = Depends(current_user)):
     with conn() as c:
-        get_asset(c, user, asset_id)
-        return send_original(_version(c, asset_id, version))
+        get_asset(c, user, asset_id, "editor")
+        old = _version(c, asset_id, version)
+    return send_original(request, old)
+
+
+@router.delete("/assets/{asset_id}/versions/{version}")
+def delete_version(asset_id: UUID, version: int, user: User = Depends(current_user)):
+    with conn() as c:
+        get_asset(c, user, asset_id, "editor")
+        key = _version(c, asset_id, version)["storage_key"]
+        c.execute("DELETE FROM asset_versions WHERE asset_id = %s AND version = %s", (asset_id, version))
+    storage.delete(key)
+    return {"ok": True}
 
 
 @router.post("/assets/{asset_id}/versions/{version}/restore", status_code=201)

@@ -32,14 +32,16 @@ def looks_like_media(head: bytes) -> bool:
     if head[4:8] == b"ftyp":
         return head[8:12] not in (b"heic", b"heix", b"mif1", b"msf1", b"avif", b"avis")
     return (
-        head[:4] in (b"\x1a\x45\xdf\xa3", b"OggS", b"fLaC")
+        head[:4] in (b"\x1a\x45\xdf\xa3", b"OggS", b"fLaC", b"\x30\x26\xb2\x75", b"\x00\x00\x01\xba")
+        or (head[:4] == b"FORM" and head[8:12] in (b"AIFF", b"AIFC"))
         or (head[:4] == b"RIFF" and head[8:12] in (b"WAVE", b"AVI "))
         or head[:3] == b"ID3"
-        or (head[:1] == b"\xff" and len(head) > 1 and head[1] & 0xE6 in (0xE2, 0xE4, 0xE6))
+        or (head[:1] == b"\xff" and len(head) > 1 and head[1] not in (0xFE, 0xFF) and head[1] & 0xE0 == 0xE0)
     )
 
 
 _MIME = {"matroska,webm": "webm", "mov,mp4,m4a,3gp,3g2,mj2": "mp4", "ogg": "ogg", "wav": "wav", "mp3": "mpeg", "flac": "flac"}
+_MIME |= {"aac": "aac", "aiff": "aiff", "asf": "x-ms-wmv", "mpeg": "mpeg", "avi": "x-msvideo"}
 
 
 def probe(path: Path) -> Recording | None:
@@ -54,12 +56,28 @@ def probe(path: Path) -> Recording | None:
     # The cover picture of a song is a video stream too.
     video = next((s for s in streams if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")), None)
     sound = any(s["codec_type"] == "audio" for s in streams)
-    duration = float(fmt.get("duration") or 0)
-    if not (video or sound) or duration <= 0:
+    if not (video or sound):
+        return None
+    duration = float(fmt.get("duration") or 0) or _measure(path)
+    if duration <= 0:
         return None
     kind = "video" if video else "audio"
     mime = f"{kind}/{_MIME.get(fmt.get('format_name', ''), 'x-unknown')}"
-    return Recording(kind, mime, duration, video and int(video["width"]), video and int(video["height"]), sound)
+    size = (int(video["width"]), int(video["height"])) if video else (None, None)
+    if video and any(abs(int(x.get("rotation", 0))) % 180 == 90 for x in video.get("side_data_list", [])):
+        size = size[::-1]  # a phone held upright
+    return Recording(kind, mime, duration, *size, sound)
+
+
+def _measure(path: Path) -> float:
+    """The length of a recording whose header doesn't say it, as browsers and streams leave it out."""
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", *_SAFE, "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)],
+        capture_output=True,
+        timeout=300,
+    )
+    times = [float(t) for t in r.stdout.decode().replace(",", " ").split() if t[:1].isdigit()]
+    return max(times, default=0.0)
 
 
 def frame(path: Path, at: float, dest: Path, size: int = 900) -> bool:

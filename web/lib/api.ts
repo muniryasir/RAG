@@ -19,10 +19,10 @@ export const CHANNELS: Record<string, string> = {
 export type Asset = {
   id: string; title: string; filename: string; kind: "image" | "document" | "video" | "audio"; mime: string; size: number;
   width: number | null; height: number | null; pages: number | null; duration: number | null; version: number; ocr_pages: number; tags: string[];
-  status: "queued" | "processing" | "ready" | "failed"; error: string | null;
+  card_version: number; status: "queued" | "processing" | "ready" | "failed"; error: string | null;
   client_id: string; project_id: string | null; client: string; project: string | null; created_at: string; updated_at: string;
   rights?: Mark | null;
-  match?: { page: number | null; heading: string | null; body: string; source: string } | null; looks_like?: boolean;
+  match?: { page: number | null; heading: string | null; body: string; source: string; at?: number | null } | null; looks_like?: boolean;
 };
 export type Passage = { id: number; page: number | null; heading: string | null; body: string; at_seconds: number | null };
 export type Version = { version: number; filename: string; size: number; replaced_at: string; uploaded_by: string | null };

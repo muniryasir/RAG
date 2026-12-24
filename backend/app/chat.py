@@ -36,7 +36,7 @@ REWRITE = (
 )
 
 
-def _evidence(c, user: User, found: search.Found) -> list[dict]:
+def evidence(c, user: User, found: search.Found) -> list[dict]:
     """The numbered sources: the best passages, then photos that look like what was asked."""
     answerable = any(h.relevant for h in found.hits)
     hits = [h for h in found.hits if answerable and (h.relevant or h.score >= search.SUPPORTING)][:MAX_SOURCES]
@@ -96,7 +96,7 @@ def _offline(question: str, sources: list[dict]) -> str:
         scored = sorted(zip(models.rerank(question, full), options, strict=True), key=lambda x: -x[0])
         best = scored[0][0]
         lines = [f"- “{_quote(t)}” [{s['n']}]" for score, (s, t) in scored[:3] if score > best - 4]
-    photos = [s for s in sources if s["kind"] == "image"][:4]
+    photos = [s for s in sources if s["why"] == "looks like" or s["kind"] == "image"][:4]
     out = []
     if lines:
         sure = any(s["sure"] for s in texts)
@@ -201,7 +201,7 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
     with conn() as c:
         found = search.find(c, user, query, filters)
         ruling = ruled.answer(c, user, query, filters.client_id)
-        sources = ruling[1] if ruling else _evidence(c, user, found)
+        sources = ruling[1] if ruling else evidence(c, user, found)
     trace = _trace(found, query)
     engine = "rules" if ruling else engines.label()
     yield {"type": "sources", "sources": sources, "trace": trace}

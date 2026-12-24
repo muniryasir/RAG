@@ -104,7 +104,7 @@ function Files() {
           <div className="empty">
             {q ? <><h2>Nothing matches “{q}”</h2><p>Describe what the picture shows, or use a word from the document. {client && "You are searching one client only."}</p></>
               : places.length === 0 ? <><h2>No clients yet</h2><p>You can&apos;t open any client&apos;s files yet. An admin can give you access.</p></>
-              : <><h2>No files here yet</h2><p>{canAdd ? "Add images, video, audio, PDFs, Word files or notes, and they become searchable in a few seconds." : "Files will show up here when your agency adds them."}</p></>}
+              : <><h2>No files here yet</h2><p>{canAdd ? "Add images, video, audio, PDFs, Word files or notes, and they become searchable. Most take a few seconds, long recordings some minutes." : "Files will show up here when your agency adds them."}</p></>}
           </div>
         )}
         <Sheet items={result?.items ?? []} searching={!!q} picked={picked} toggle={(a) => setPicked((p) => p && (p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : [...p, a]))} />
@@ -125,7 +125,7 @@ function Sheet({ items, searching, picked, toggle }: { items: Asset[]; searching
         return (
           <li key={a.id} style={{ "--r": ratio } as React.CSSProperties} className={a.kind} data-chosen={chosen}>
             {picked && <label className="pick"><input type="checkbox" checked={chosen} onChange={() => toggle(a)} /><span className="hidden">Choose {a.title}</span></label>}
-            <Link href={`/files/${a.id}`} onClick={(e) => { if (picked) { e.preventDefault(); toggle(a); } }}>
+            <Link href={`/files/${a.id}${a.match?.at ? `?t=${Math.floor(a.match.at)}` : ""}`} onClick={(e) => { if (picked) { e.preventDefault(); toggle(a); } }}>
               <span className="frame">
                 {ready && (a.kind === "image" || a.kind === "video" || a.mime === "application/pdf") ? <img src={preview(a.id)} alt="" loading="lazy" />
                   : <span className="paper">{a.status === "failed" ? "Couldn't be read" : ready ? a.title : "Reading…"}</span>}

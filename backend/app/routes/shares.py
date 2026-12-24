@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
 from .. import share
@@ -10,7 +10,7 @@ from ..db import conn
 from ..files import send_original, send_preview
 
 router = APIRouter(tags=["shares"])
-Token = Annotated[str, Path(min_length=20, max_length=60)]
+Token = Annotated[str, Path(max_length=100)]
 
 
 class NewShare(BaseModel):
@@ -78,15 +78,21 @@ def _file(token: str, asset_id: UUID) -> tuple[dict, dict]:
 
 @router.get("/share/{token}/{asset_id}/preview")
 def look_closer(
-    token: Token, asset_id: UUID, size: Annotated[str, Query(pattern="^(thumb|large)$")] = "thumb", page: Annotated[int, Query(ge=1)] = 1
+    request: Request,
+    token: Token,
+    asset_id: UUID,
+    size: Annotated[str, Query(pattern="^(thumb|large)$")] = "thumb",
+    page: Annotated[int, Query(ge=1)] = 1,
 ):
-    return send_preview(_file(token, asset_id)[1], size, page)
+    return send_preview(request, _file(token, asset_id)[1], size, page)
 
 
 @router.get("/share/{token}/{asset_id}/file")
-def fetch(token: Token, asset_id: UUID, inline: bool = False):
+def fetch(request: Request, token: Token, asset_id: UUID, inline: bool = False):
     s, f = _file(token, asset_id)
-    # Playing a recording needs the file itself. Everything else can be looked at as a preview.
-    if not s["download"] and not (inline and f["kind"] in ("video", "audio")):
-        raise HTTPException(403, "Downloads are turned off for this link.")
-    return send_original(f, inline)
+    if s["download"]:
+        return send_original(request, f, inline)
+    # Playing a recording needs the file itself, and the form says so. Everything else can be looked at as a preview.
+    if inline and f["kind"] in ("video", "audio"):
+        return send_original(request, f, inline, name=f["kind"])
+    raise HTTPException(403, "Downloads are turned off for this link.")

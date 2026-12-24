@@ -1,6 +1,7 @@
 "use client";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { Player } from "@/components/player";
 import { Mark } from "@/components/mark";
 import { api, clock, day, fileSize } from "@/lib/api";
 
@@ -12,7 +13,7 @@ export default function Shared() {
   const { token } = useParams<{ token: string }>();
   const [s, setS] = useState<Share>();
   const [error, setError] = useState("");
-  const [open, setOpen] = useState(0);
+  const [open, setOpen] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const dialog = useRef<HTMLDialogElement>(null);
   const asked = useRef(false);
@@ -23,7 +24,7 @@ export default function Shared() {
   }, [token]);
 
   const base = `/api/share/${token}`;
-  const f = s?.files[open];
+  const f = open === null ? undefined : s?.files[open];
   const show = (i: number) => { setOpen(i); setPage(1); if (!dialog.current?.open) dialog.current?.showModal(); };
   const seen = (x: Shown) => x.kind === "image" || x.kind === "video" || x.mime === "application/pdf";
 
@@ -46,11 +47,11 @@ export default function Shared() {
           ))}
         </ul>
       </>}
-      <dialog ref={dialog} className="big" aria-label={f?.title} onClick={(e) => e.target === dialog.current && dialog.current?.close()} onClose={() => setPage(1)}
-        onKeyDown={(e) => { if (!s || (e.target as HTMLElement).tagName === "VIDEO") return; if (e.key === "ArrowRight" && open < s.files.length - 1) show(open + 1); if (e.key === "ArrowLeft" && open > 0) show(open - 1); }}>
-        {s && f && <div className="inside">
+      <dialog ref={dialog} className="big" aria-label={f?.title} onClick={(e) => e.target === dialog.current && dialog.current?.close()} onClose={() => { setOpen(null); setPage(1); }}
+        onKeyDown={(e) => { if (!s || open === null || ["VIDEO", "AUDIO"].includes((e.target as HTMLElement).tagName)) return; if (e.key === "ArrowRight" && open < s.files.length - 1) show(open + 1); if (e.key === "ArrowLeft" && open > 0) show(open - 1); }}>
+        {s && f && open !== null && <div className="inside">
           <div className="row between"><h2>{f.title}</h2><button onClick={() => dialog.current?.close()}>Close</button></div>
-          {f.kind === "video" ? <video controls src={`${base}/${f.id}/file?inline=true`} /> : f.kind === "audio" ? <audio controls src={`${base}/${f.id}/file?inline=true`} />
+          {f.kind === "video" || f.kind === "audio" ? <Player key={f.id} kind={f.kind} src={`${base}/${f.id}/file?inline=true`} keep={!s.download} help={<>Your browser can&apos;t play this format.{s.download && " Download the file to watch or listen to it."}</>} />
             : seen(f) ? <img key={`${f.id}${page}`} src={`${base}/${f.id}/preview?size=large&page=${page}`} alt={f.pages ? `Page ${page} of ${f.title}` : f.title} /> : <p>This file has no preview.{s.download && " Download it to read it."}</p>}
           <div className="row">
             {s.files.length > 1 && <><button disabled={open === 0} onClick={() => show(open - 1)}>Previous file</button><button disabled={open === s.files.length - 1} onClick={() => show(open + 1)}>Next file</button></>}

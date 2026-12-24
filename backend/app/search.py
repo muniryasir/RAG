@@ -128,7 +128,7 @@ def with_every_word(c, user: User, query: str, filters: Filters | None = None) -
     more, extra = (filters or Filters()).sql()
     return c.execute(
         f"WITH q AS (SELECT plainto_tsquery('english', %(q)s) AS t)"
-        f" SELECT * FROM (SELECT DISTINCT ON (a.id) a.id AS asset_id, ch.source, ch.page, ch.heading, ch.body,"
+        f" SELECT * FROM (SELECT DISTINCT ON (a.id) a.id AS asset_id, ch.source, ch.page, ch.heading, ch.body, ch.at_seconds,"
         f" ts_rank_cd(ch.tsv, q.t, 1) AS rank, lower(a.title) = lower(%(q)s) AS named {_FROM}, q WHERE ch.tsv @@ q.t AND {see}{more}"
         f" ORDER BY a.id, (ch.source = 'document') DESC, rank DESC) x ORDER BY rank DESC, asset_id LIMIT 200",
         params | extra | {"q": query},
@@ -149,11 +149,17 @@ def library(c, user: User, query: str, filters: Filters | None = None) -> list[d
     for h in found.hits:
         if h.score >= RELEVANT and h.asset_id not in seen:
             seen.append(h.asset_id)
-            add(h.asset_id, len(seen))["match"] = {"page": h.page, "heading": h.heading, "body": h.body[:280], "source": h.source}
+            add(h.asset_id, len(seen))["match"] = {
+                "page": h.page,
+                "heading": h.heading,
+                "body": h.body[:280],
+                "source": h.source,
+                "at": h.at_seconds,
+            }
     for rank, r in enumerate(with_every_word(c, user, query, filters), 1):
         o = add(r["asset_id"], rank, 0.9)
         o["score"] += r["named"]  # someone who types a file's exact title wants that file first
-        o["match"] = o["match"] or {"page": r["page"], "heading": r["heading"], "body": r["body"][:280], "source": r["source"]}
+        o["match"] = o["match"] or {k: r[k] for k in ("page", "heading", "source")} | {"body": r["body"][:280], "at": r["at_seconds"]}
     for rank, (asset_id, _) in enumerate(found.images, 1):
         add(asset_id, rank)["looks_like"] = True
     return sorted(out.values(), key=lambda o: -o["score"])

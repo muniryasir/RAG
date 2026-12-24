@@ -11,7 +11,10 @@ export function ShareBar({ picked, clear }: { picked: Asset[]; clear: () => void
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const doubtful = picked.filter((a) => a.rights && !["active", "soon"].includes(a.rights.state));
-  const papers = picked.filter((a) => a.kind === "document");
+  const names = (list: Asset[]) => list.map((a) => a.title).join(", ");
+  const pdfs = picked.filter((a) => a.mime === "application/pdf");
+  const texts = picked.filter((a) => a.kind === "document" && a.mime !== "application/pdf");
+  const recordings = picked.filter((a) => a.kind === "video" || a.kind === "audio");
 
   async function make(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -40,8 +43,10 @@ export function ShareBar({ picked, clear }: { picked: Asset[]; clear: () => void
   }
   return (
     <form className="sharebar" onSubmit={make}>
-      <p><b>{picked.length === 0 ? "Choose the files to share" : `${picked.length} ${picked.length === 1 ? "file" : "files"} chosen`}</b> Anyone with the link sees their titles and previews, without an account. Cards, contracts and rights stay inside.</p>
-      {papers.length > 0 && <p className="warn">{papers.map((a) => a.title).join(", ")}: whole documents can be read through the link.</p>}
+      <p><b>{picked.length === 0 ? "Choose the files to share" : `${picked.length} ${picked.length === 1 ? "file" : "files"} chosen`}</b> Anyone with the link sees their titles and previews, without an account. It keeps showing the version you share now. Cards and rights records stay inside.</p>
+      {pdfs.length > 0 && <p className="warn">{names(pdfs)}: every page can be read through the link.</p>}
+      {texts.length > 0 && <p className="warn">{names(texts)}: no preview, so only the title shows unless you allow downloads.</p>}
+      {recordings.length > 0 && <p className="warn">{names(recordings)}: playing a recording sends the whole file, so a skilled person can save it even without downloads.</p>}
       {doubtful.length > 0 && <ul className="contracts">{doubtful.map((a) => <li key={a.id}>{a.title} <small><MarkLine mark={a.rights!} /></small></li>)}</ul>}
       <div className="line">
         <label>Title they will see<input name="title" required maxLength={120} placeholder="Spring shortlist" /></label>

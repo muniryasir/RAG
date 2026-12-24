@@ -119,6 +119,8 @@ def _contract(c, user: User, document_id: UUID) -> dict:
     a = get_asset(c, user, document_id, "editor")
     if a["kind"] != "document":
         raise HTTPException(422, "Only documents can be contracts.")
+    if a["status"] != "ready":
+        raise HTTPException(409, "This contract has to be read first. Try again when it's ready.")
     return a
 
 
@@ -199,6 +201,8 @@ def set_link(document_id: UUID, body: Link, user: User = Depends(current_user)):
     with conn() as c:
         doc = _contract(c, user, document_id)
         image = get_asset(c, user, body.asset_id, "editor")
+        if image["status"] != "ready":
+            raise HTTPException(409, f"{image['title']} is still being read. Try again in a moment.")
         if image["kind"] not in ("image", "video") or image["client_id"] != doc["client_id"]:
             raise HTTPException(422, "Choose an image of the same client.")
         if not c.execute("SELECT 1 FROM licences WHERE document_id = %s AND NOT dismissed", (document_id,)).fetchone():

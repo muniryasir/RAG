@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 
 import pytest
 from conftest import FILES
@@ -110,7 +111,8 @@ def test_versions_follow_the_grants(world, who, want):
     t = world.sign_in(who)
     put(t, f"/api/assets/{a}/versions", "v3.md", b"hello there", want)
     assert t.post(f"/api/assets/{a}/versions/1/restore").status_code == want
-    assert t.get(f"/api/assets/{a}/versions/1/file").status_code == (200 if want == 403 else 404)
+    assert t.get(f"/api/assets/{a}/versions/1/file").status_code == want
+    assert t.delete(f"/api/assets/{a}/versions/1").status_code == want
 
 
 def test_look_alikes_only_name_files_a_person_can_open(world):
@@ -196,3 +198,128 @@ def test_downloads_when_allowed(world, link):
     token = t.post("/api/shares", json={"title": "x", "asset_ids": [a], "download": True}).json()["token"]
     r = TestClient(app).get(f"/api/share/{token}/{a}/file")
     assert r.content == POT.read_bytes() and r.headers["content-disposition"].startswith("attachment")
+
+
+def late(t, path, name, content):
+    """A new version that nobody has read yet."""
+    assert t.post(path, files={"file": (name, io.BytesIO(content))}).status_code == 201
+
+
+def test_an_open_form_cannot_confirm_a_newer_file(world):
+    old = (FILES / "skerrow-travel/Photo licence SKR-014 Halvorsen.pdf").read_bytes()
+    a, photo = (
+        world.add("licence.pdf", old),
+        world.add("bay-from-the-ridge.jpg", (FILES / "skerrow-travel/bay-from-the-ridge.jpg").read_bytes()),
+    )
+    t = world.sign_in("sea_editor")
+
+    def form():
+        r = t.get(f"/api/assets/{a}/rights").json()
+        assert [i["id"] for i in r["images"]] == [photo]
+        keys = ("kind", "licensor", "starts", "ends", "perpetual", "channels", "territories", "updated_at")
+        return {k: r["licence"][k] for k in keys} | {"images": [photo]}
+
+    before = form()
+    late(t, f"/api/assets/{photo}/versions", "bay2.jpg", POT.read_bytes())
+    assert t.put(f"/api/assets/{a}/licence", json=before).status_code == 409  # the picture is another one now
+    worker.drain()
+    before = form()
+    late(t, f"/api/assets/{a}/versions", "v2.pdf", (FILES / "larkmere-tea/Editorial licence Bee on thistle.pdf").read_bytes())
+    assert t.put(f"/api/assets/{a}/licence", json=before).status_code == 409  # not read yet
+    worker.drain()
+    assert t.put(f"/api/assets/{a}/licence", json=before).status_code == 409  # another contract
+    assert not t.get(f"/api/assets/{a}/rights").json()["licence"]["confirmed"]
+
+
+def test_nothing_is_found_by_a_replaced_file(world):
+    a, note = world.add("pot.jpg", POT.read_bytes()), world.add("plan.md", NOTE)
+    t = world.sign_in("sea_editor")
+    put(t, f"/api/assets/{a}/versions", "forest.jpg", (FILES / "skerrow-travel/spring-forest.jpg").read_bytes())
+    d = t.get(f"/api/assets/{a}").json()
+    assert "teapot" not in d["tags"] and "forest.jpg" in d["card_md"]
+    put(t, f"/api/assets/{note}/versions", "broken.pdf", b"%PDF-1.7 broken")
+    assert t.get(f"/api/assets/{note}").json()["status"] == "failed"
+    assert t.get("/api/assets", params={"q": "marmalade"}).json()["total"] == 0
+
+
+def test_an_edited_card_is_flagged_after_a_new_version(world):
+    a = world.add("plan.md", NOTE)
+    t = world.sign_in("sea_editor")
+    card = t.get(f"/api/assets/{a}").json()["card_md"]
+    t.put(f"/api/assets/{a}/card", json={"card": card + "\nMine."})
+    put(t, f"/api/assets/{a}/versions", "plan v2.md", NOTE + b"more")
+    d = t.get(f"/api/assets/{a}").json()
+    assert (d["version"], d["card_version"]) == (2, 1) and "plan v2.md" in d["card_md"] and "Mine." in d["card_md"]
+    t.put(f"/api/assets/{a}/card", json={"card": d["card_md"]})
+    assert t.get(f"/api/assets/{a}").json()["card_version"] == 2
+
+
+def test_a_version_can_be_deleted(world):
+    a = world.add("plan.md", NOTE)
+    t = world.sign_in("sea_editor")
+    put(t, f"/api/assets/{a}/versions", "v2.md", NOTE + b"more")
+    with db.conn() as c:
+        key = c.execute("SELECT storage_key FROM asset_versions").fetchone()["storage_key"]
+    assert world.sign_in("sea_viewer").get(f"/api/assets/{a}").json()["versions"] == []
+    assert t.delete(f"/api/assets/{a}/versions/1").status_code == 200
+    assert t.get(f"/api/assets/{a}").json()["versions"] == [] and not storage.original(key).exists()
+    assert t.delete(f"/api/assets/{a}/versions/2").status_code == 404  # the current one
+
+
+def test_the_browser_asks_again_for_a_file(world):
+    a = world.add("plan.md", NOTE)
+    t = world.sign_in("sea_editor")
+    first = t.get(f"/api/assets/{a}/file")
+    assert "no-cache" in first.headers["cache-control"]
+    same = {"If-None-Match": first.headers["etag"]}
+    assert t.get(f"/api/assets/{a}/file", headers=same).status_code == 304
+    put(t, f"/api/assets/{a}/versions", "v2.md", NOTE + b"more")
+    assert t.get(f"/api/assets/{a}/file", headers=same).content == NOTE + b"more"
+
+
+def test_a_link_keeps_the_version_that_was_shared(world, link):
+    a, _, t, token = link
+    out = TestClient(app)
+    first = out.get(f"/api/share/{token}/{a}/preview").content
+    late(t, f"/api/assets/{a}/versions", "secret.jpg", (FILES / "skerrow-travel/spring-forest.jpg").read_bytes())
+    worker.drain()
+    f = out.get(f"/api/share/{token}").json()["files"][0]
+    with Image.open(POT) as im:
+        assert (f["width"], f["height"]) == im.size
+    assert out.get(f"/api/share/{token}/{a}/preview").content == first
+    t.delete(f"/api/assets/{a}/versions/1")
+    assert out.get(f"/api/share/{token}").status_code == 404
+    assert out.get("/api/share/abc").json()["detail"].startswith("This link has ended")
+
+
+def test_playing_a_shared_recording_hides_its_name(world):
+    a = world.add("internal name.mp3", CALL.read_bytes())
+    t = world.sign_in("sea_editor")
+    token = t.post("/api/shares", json={"title": "x", "asset_ids": [a]}).json()["token"]
+    r = TestClient(app).get(f"/api/share/{token}/{a}/file", params={"inline": True})
+    assert r.status_code == 200 and "internal" not in r.headers["content-disposition"]
+
+
+@pytest.mark.parametrize(
+    "name, how",
+    [
+        ("a.aiff", ["-f", "lavfi", "-i", "sine=duration=2"]),
+        ("a.aac", ["-f", "lavfi", "-i", "sine=duration=2"]),
+        ("a.mpg", ["-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25"]),
+        ("a.wmv", ["-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25"]),
+        ("live.webm", ["-f", "lavfi", "-i", "sine=duration=2", "-c:a", "libopus", "-live", "1"]),
+    ],
+)
+def test_common_recordings_are_accepted(world, tmp_path, name, how):
+    subprocess.run(["ffmpeg", "-v", "error", *how, str(tmp_path / name)], check=True)
+    d = world.sign_in("admin").get(f"/api/assets/{world.add(name, (tmp_path / name).read_bytes())}").json()
+    assert d["status"] == "ready" and 1.5 < d["duration"] < 2.6 and d["kind"] == ("video" if name in ("a.mpg", "a.wmv") else "audio")
+
+
+def test_plain_pictures_do_not_look_alike(world):
+    ids = []
+    for colour in ("red", "navy"):
+        buf = io.BytesIO()
+        Image.new("RGB", (400, 300), colour).save(buf, "PNG")
+        ids.append(world.add(f"{colour}.png", buf.getvalue()))
+    assert world.sign_in("admin").get(f"/api/assets/{ids[0]}").json()["alike"] == []

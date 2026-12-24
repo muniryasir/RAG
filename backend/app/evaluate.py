@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from . import db, search
+from . import chat, db, search
 from .auth import User
 
 METHODS: dict[str, Callable[[search.Hit], float | None]] = {
@@ -30,6 +30,8 @@ def run(questions: list[dict]) -> dict:
         user, found = User(**row), {}
         for q in questions:
             found[q["ask"]] = search.find(c, user, q["ask"])
+        # The same rule as in the app: without any source, the answer is "I couldn't find this".
+        stopped = {q["ask"] for q in questions if not chat.evidence(c, user, found[q["ask"]])}
 
     text = [q for q in questions if q.get("file")]
     pictures = [q for q in questions if q.get("image")]
@@ -43,7 +45,7 @@ def run(questions: list[dict]) -> dict:
     images = [next((i for i, (a, _) in enumerate(found[q["ask"]].images, 1) if titles[a] == q["image"]), None) for q in pictures]
 
     def answers(q):
-        return any(h.relevant for h in found[q["ask"]].hits)
+        return q["ask"] not in stopped
 
     return {
         "ranks": ranks,

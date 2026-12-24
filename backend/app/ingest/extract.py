@@ -82,7 +82,10 @@ def sniff(path: Path, filename: str) -> tuple[str, str]:
         b"\0" not in head or head[:2] in (b"\xff\xfe", b"\xfe\xff")
     ):
         return "document", "text/plain"
-    raise Unreadable("This type isn't supported. Use images, video, audio, PDF, Word (.docx), Markdown or text files.")
+    raise Unreadable(
+        "This file can't be read. Use JPEG, PNG, WebP, GIF or TIFF images, MP4, MOV, WebM, MKV, AVI, WMV or MPG video,"
+        " MP3, M4A, WAV, FLAC, OGG, AAC or AIFF audio, PDF, Word (.docx), Markdown or text."
+    )
 
 
 def _tesseract(im: Image.Image) -> str:
@@ -266,11 +269,16 @@ def read_recording(path: Path) -> Extracted:
     return got
 
 
-def fingerprint(path: Path) -> str:
-    """64 bits that stay almost the same when an image is resized, re-saved or slightly corrected (dHash)."""
+def fingerprint(path: Path) -> str | None:
+    """64 bits that stay almost the same when an image is resized, re-saved or slightly corrected (dHash).
+
+    None for a nearly plain image: with so little detail, unrelated ones would look alike.
+    """
     with Image.open(path) as im:
         small = ImageOps.exif_transpose(im).convert("L").resize((9, 8), Image.LANCZOS)
     px = small.tobytes()
+    if max(px) - min(px) < 12:
+        return None
     return "".join("1" if px[r * 9 + c] < px[r * 9 + c + 1] else "0" for r in range(8) for c in range(8))
 
 

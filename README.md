@@ -23,12 +23,12 @@ An agency's files live in folders named `final_v3`. The photo is in one place, t
 
 - **Finds images by what they show.** Search for "teapot" and the photo named `DSC_0042.jpg` comes up, without anyone tagging it.
 - **Reads documents, including scans.** PDF, Word, Markdown and text. Pages without a text layer go through OCR.
-- **Finds the moment in a recording.** Speech in video and audio becomes a transcript with times, on your own computer. Search and answers open the recording at the right second.
+- **Finds the moment in a recording.** Speech in video and audio becomes a transcript with times, on your own computer. Search and answers open the recording at the passage where it is said.
 - **Writes a Markdown card for each file**, with a title, tags and a description. People can edit it, and the search follows the edit at once.
 - **Answers questions with sources.** Contracts are split by clause, so an answer can point to "2. Permitted Media" on page 1.
 - **Says when it doesn't know.** If no passage is relevant enough, it says so. The language model isn't even called.
 - **Keeps clients apart.** Each person can view or edit a whole client or a single project. The rule is part of every database query, so a hidden file can't leak through search, chat, previews or old conversations.
-- **Keeps every version.** A new version replaces the file and the old one can be restored. A contract that changed has to be confirmed again.
+- **Keeps every version.** A new version replaces the file and the old one can be restored. A contract that changed has to be confirmed again, and links keep showing the version that was shared.
 - **Points out copies.** Adding a file that is already there says so, and each picture shows the ones that look like it.
 - **Shares a selection with a client.** A link shows chosen files to someone without an account. It ends by itself after 1 to 90 days, can be ended earlier, and stops working when its maker loses access. Before you make it, the app names the files that aren't licensed.
 - **Shows its work.** "How this was found" lists the passages it considered and the score of each one.
@@ -39,7 +39,7 @@ An agency's files live in folders named `final_v3`. The photo is in one place, t
 
 ## How well it finds things
 
-Measured on 56 questions about the demo files:
+Measured on 38 questions about the demo files that one passage answers:
 
 | Search | Right passage first | In the first 3 |
 |---|---|---|
@@ -47,7 +47,7 @@ Measured on 56 questions about the demo files:
 | Meaning only | 68% | 82% |
 | Both, merged and re-ranked | 87% | 95% |
 
-Of 10 questions that the files can't answer, 8 were stopped before any language model was asked. The [full report](docs/accuracy.md) also lists what still fails. It is a small library, so use the numbers to compare methods. The questions are in [`demo/questions.yaml`](demo/questions.yaml), and `python -m app.cli evaluate` runs them again.
+Of 10 questions that the files can't answer, 7 were stopped before any language model was asked. The [full report](docs/accuracy.md) also lists what still fails. It is a small library, so use the numbers to compare methods. The questions are in [`demo/questions.yaml`](demo/questions.yaml), and `python -m app.cli evaluate` runs them again.
 
 ## How it works
 
@@ -96,7 +96,7 @@ docker compose exec api python -m app.cli demo
 
 The second command loads the demo agency and prints four sign-ins with different access. Then open http://localhost:3000. The first start downloads the search models (about 0.9 GB).
 
-It works without any key: answers are then quotes from the files. For written answers, copy `.env.example` to `.env`, set `ANSWER_ENGINE` and a key, and run `docker compose up -d` again. When an engine is set, the passages that match a question, the text of new documents and small copies of new images are sent to it.
+It works without any key: answers are then quotes from the files. For written answers, copy `.env.example` to `.env`, set `ANSWER_ENGINE` and a key, and run `docker compose up -d` again. When an engine is set, the passages that match a question, the text of new documents, the transcripts of new recordings and small copies of new images are sent to it.
 
 To start with an empty library instead, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` before the first start.
 
@@ -149,5 +149,7 @@ They use a real database and the real search models. They cover the rights decis
 - Ten wrong passwords in 15 minutes block an account on browsers that haven't signed in to it before. Browsers that have are not affected.
 - Text search works best in English.
 - The rights check compares a plan with the recorded contracts. It isn't legal advice, and the automatic reading works on contracts in English.
+- Not every browser plays every video format. MP4 (H.264) and WebM play everywhere. Others are read and searched, and can be downloaded.
+- With downloads off, a shared recording can still be saved by a skilled person, because playing it sends the file. Images and PDFs are shown as previews only.
 - Transcripts of speech often get names wrong. The model is small so that it runs on an ordinary computer. `WHISPER_MODEL` sets a larger one.
 - The built-in image recognition uses a fixed list of about 100 subjects. With a language model connected, cards get a proper description.

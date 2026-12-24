@@ -18,7 +18,7 @@ export default function Shares() {
     void load();
   };
   return (
-    <div className="people">
+    <div className="people shares">
       <title>Shared links | Rightshelf</title>
       <section>
         <h1>Shared links</h1>

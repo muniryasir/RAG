@@ -20,7 +20,7 @@ First place: 88% (7). In the first 3: 100% (8).
 ## Knowing when to answer
 
 - Of 38 questions with an answer, 38 were let through to the answer step.
-- Of 10 questions without one, 8 were stopped with "I couldn't find this" before any language model was asked. The others reach the answer step, where a language model can still say that the sources don't answer them.
+- Of 10 questions without one, 7 were stopped with "I couldn't find this" before any language model was asked. The others reach the answer step, where a language model can still say that the sources don't answer them.
 
 ## Where it still fails
 
@@ -28,5 +28,6 @@ First place: 88% (7). In the first 3: 100% (8).
 - Right passage not in the first 3: tagline for gablewick
 - Let through although the files have no answer: who is the CEO of Larkmere Tea
 - Let through although the files have no answer: phone number of Gablewick Homes
+- Let through although the files have no answer: office opening hours
 
 Run it again with `python -m app.cli evaluate` after loading the demo.

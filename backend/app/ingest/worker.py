@@ -22,7 +22,7 @@ def wake() -> None:
 
 
 def claim() -> dict | None:
-    """Takes the oldest waiting file, or one whose worker died part-way. Safe with several workers."""
+    """Takes the oldest waiting file, or one whose worker died part-way. Recordings go last, because they take minutes."""
     with conn() as c:
         c.execute(
             "UPDATE assets SET status = 'failed', error = 'Processing stopped several times on this file.'"
@@ -33,7 +33,7 @@ def claim() -> dict | None:
             "UPDATE assets SET status = 'processing', claimed_at = now(), attempts = attempts + 1 WHERE id = ("
             "  SELECT id FROM assets WHERE status = 'queued'"
             f"     OR (status = 'processing' AND claimed_at < now() - interval '{LEASE}')"
-            "  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id"
+            "  ORDER BY kind IN ('video', 'audio'), created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id"
         ).fetchone()
         return (
             row
@@ -60,6 +60,8 @@ def process(asset: dict) -> None:
         tags = cards.clean_tags([*asset["tags"], *found])
         words = got.pages[0].text if asset["kind"] == "image" and got.pages else ""
         card = cards.write(asset, about, tags, words)
+    elif card:
+        card = cards.edited(asset, card)[0]  # its text stays, and the file name follows the new version
     card_chunks = index.card_chunks(card)
     card_vectors = index.embed(card_chunks, asset["title"])
     doc_chunks = split(got.pages) if asset["kind"] == "document" else got.spoken
@@ -82,7 +84,8 @@ def process(asset: dict) -> None:
             store.save_draft(c, asset["id"], contract)
         c.execute(
             "UPDATE assets SET status = 'ready', error = NULL, card_md = %s, tags = %s, width = %s, height = %s,"
-            " pages = %s, ocr_pages = %s, duration = %s, looks = %s, updated_at = now() WHERE id = %s",
+            " pages = %s, ocr_pages = %s, duration = %s, looks = %s, updated_at = now(),"
+            " card_version = CASE WHEN card_edited THEN card_version ELSE version END WHERE id = %s",
             (card, tags, got.width, got.height, got.page_count, sum(p.ocr for p in got.pages), got.duration, looks, asset["id"]),
         )
         store.link(c, c.execute("SELECT client_id FROM assets WHERE id = %s", (asset["id"],)).fetchone()["client_id"])

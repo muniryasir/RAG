@@ -4,27 +4,35 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from . import storage
 from .ingest import extract
 
-PRIVATE = {"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"}
+
+def _send(request: Request, path: Path, tag: str, mime: str, more: dict | None = None) -> Response:
+    """The browser may keep the file, but has to ask each time: the version or the person's access may have changed."""
+    tag = f'"{tag}"'
+    headers = {"Cache-Control": "private, no-cache", "ETag": tag, "X-Content-Type-Options": "nosniff"} | (more or {})
+    known = [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]
+    if tag in known:
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, media_type=mime, headers=headers)
 
 
-def send_original(a: dict, inline: bool = False) -> FileResponse:
+def send_original(request: Request, a: dict, inline: bool = False, name: str | None = None) -> Response:
     show = inline and (a["mime"] == "application/pdf" or a["mime"].startswith(("image/", "video/", "audio/")))
-    disposition = f"{'inline' if show else 'attachment'}; filename*=UTF-8''{quote(a['filename'], safe='')}"
-    return FileResponse(storage.original(a["storage_key"]), media_type=a["mime"], headers=PRIVATE | {"Content-Disposition": disposition})
+    disposition = f"{'inline' if show else 'attachment'}; filename*=UTF-8''{quote(name or a['filename'], safe='')}"
+    return _send(request, storage.original(a["storage_key"]), a["storage_key"], a["mime"], {"Content-Disposition": disposition})
 
 
-def send_preview(a: dict, size: str = "thumb", page: int = 1) -> FileResponse:
+def send_preview(request: Request, a: dict, size: str = "thumb", page: int = 1) -> Response:
     """A WebP of the image, of one PDF page or of a video frame. Made on first use, then kept."""
     path = storage.preview(a["storage_key"], "thumb" if size == "thumb" and page == 1 else f"{size}{page}")
     if not path.exists() and not _make(a, path, size, page):
         raise HTTPException(404, "This file has no preview.")
-    return FileResponse(path, media_type="image/webp", headers=PRIVATE)
+    return _send(request, path, path.name, "image/webp")
 
 
 def _make(a: dict, path: Path, size: str, page: int) -> bool:

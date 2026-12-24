@@ -1,8 +1,8 @@
 """Links for people without an account, such as a client who has to approve a picture.
 
-A link shows only the chosen files: their title and preview, and the file itself if downloads are allowed. Cards,
-contracts and rights stay inside. It works only while its maker may still edit every file it shows, so it ends
-together with their access.
+A link shows only the chosen files, in the version that was chosen: title and preview, and the file itself if downloads
+are allowed. Cards and rights stay inside. A file is shown only while the link's maker may still edit it, so a link
+ends together with their access.
 """
 
 import hashlib
@@ -34,8 +34,14 @@ def make(c, user: User, title: str, asset_ids: list[UUID], days: int, download: 
         (digest(token), title, download, user.id, days),
     ).fetchone()["id"]
     with c.cursor() as cur:
-        cur.executemany("INSERT INTO share_assets VALUES (%s, %s, %s)", [(share, a, i) for i, a in enumerate(ids)])
+        cur.executemany(
+            "INSERT INTO share_assets (share_id, asset_id, ord, version) SELECT %s, id, %s, version FROM assets WHERE id = %s",
+            [(share, i, a) for i, a in enumerate(ids)],
+        )
     return token
+
+
+_OF_VERSION = ("filename", "mime", "size", "storage_key", "width", "height", "pages", "duration")
 
 
 def opened(c, token: str) -> tuple[dict, list[dict]]:
@@ -49,8 +55,11 @@ def opened(c, token: str) -> tuple[dict, list[dict]]:
         raise HTTPException(404, GONE)
     edit, p = visible(User(s["created_by"], s["email"], s["name"], s["is_admin"]), role="editor")
     files = c.execute(
-        f"SELECT a.* FROM share_assets sa JOIN assets a ON a.id = sa.asset_id"
-        f" WHERE sa.share_id = %(s)s AND a.status = 'ready' AND {edit} ORDER BY sa.ord",
+        f"SELECT a.id, a.title, a.kind, {', '.join(f'CASE WHEN v.version IS NULL THEN a.{k} ELSE v.{k} END AS {k}' for k in _OF_VERSION)}"
+        " FROM share_assets sa JOIN assets a ON a.id = sa.asset_id"
+        " LEFT JOIN asset_versions v ON v.asset_id = a.id AND v.version = sa.version"
+        " WHERE sa.share_id = %(s)s AND (v.version IS NOT NULL OR (a.version = sa.version AND a.status = 'ready'))"
+        f" AND {edit} ORDER BY sa.ord",
         {"s": s["id"], **p},
     ).fetchall()
     if not files:

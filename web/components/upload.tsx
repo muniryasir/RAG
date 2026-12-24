@@ -74,7 +74,7 @@ export function Upload({ client, project, onAdded }: { client?: string; project?
           </label>
           <label className={`drop ${over ? "over" : ""}`} onDragOver={() => setOver(true)} onDragLeave={() => setOver(false)}
             onDrop={(e) => { e.preventDefault(); setOver(false); void send(e.dataTransfer.files); }}>
-            <input ref={input} type="file" multiple disabled={busy} accept="image/jpeg,image/png,image/webp,image/gif,image/tiff,video/*,audio/*,.pdf,.docx,.md,.txt,.csv" onChange={(e) => send(e.target.files)} />
+            <input ref={input} type="file" multiple disabled={busy} accept="image/jpeg,image/png,image/webp,image/gif,image/tiff,video/*,audio/*,.mkv,.pdf,.docx,.md,.txt,.csv" onChange={(e) => send(e.target.files)} />
             <b>Drop files here, or choose them</b>
             Images, video, audio, PDF (scans too), Word, Markdown and text
           </label>
