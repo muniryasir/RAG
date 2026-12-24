@@ -14,15 +14,21 @@ export default function Page() {
 
 type Result = { items: Asset[]; total: number };
 
+/** Lists seen since the page was opened, so that going back shows them at once. They are refreshed right after. */
+const seen = new Map<string, Result>();
+
 function Files() {
-  const { places, reload } = useDesk();
+  const { me, places, reload } = useDesk();
   const params = useSearchParams();
   const router = useRouter();
-  const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState(params.get("q") ?? "");
   const query = params.toString();
+  const key = `${me.id}?${query}`;
+  const [found, setFound] = useState<{ key: string; result: Result }>();
+  const result = found?.key === key ? found.result : seen.get(key); // never the list of another search
+  const [slow, setSlow] = useState(false);
   const q = params.get("q") ?? "";
   const latest = useRef(0);
   const [picked, setPicked] = useState<Asset[] | null>(null); // null while not choosing files
@@ -39,15 +45,25 @@ function Files() {
     try {
       const r = await api<Result>(`/assets?${query}${query ? "&" : ""}offset=${more}`);
       if (ticket !== latest.current) return; // an older search finished late
-      setResult((old) => (more && old ? { items: [...old.items, ...r.items], total: r.total } : r));
+      const old = more ? seen.get(key) : undefined;
+      const now = old ? { items: [...old.items, ...r.items], total: r.total } : r;
+      seen.set(key, now);
+      setFound({ key, result: now });
       setError("");
     } catch (e) {
       if (ticket === latest.current) setError((e as Error).message);
     }
     if (ticket === latest.current) setBusy(false);
-  }, [query]);
+  }, [query, key]);
 
   useEffect(() => { setText(params.get("q") ?? ""); void load(); }, [load, params]);
+
+  useEffect(() => {
+    setSlow(false);
+    if (!busy) return;
+    const t = setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(t);
+  }, [busy, key]);
 
   // While files are being read, look again every few seconds.
   const waiting = result?.items.some((a) => a.status === "queued" || a.status === "processing");
@@ -93,7 +109,7 @@ function Files() {
           </div>
           {tag && <button className="tag on" onClick={() => go({ tag: null })} aria-label={`Remove the tag ${tag}`}>{tag} ×</button>}
           <p className="count" role="status">
-            {result && !busy ? (q ? `${result.total} ${result.total === 1 ? "match" : "matches"} for “${q}”` : `${result.total} ${result.total === 1 ? "file" : "files"}`) : ""}
+            {result && !busy ? (q ? `${result.total} ${result.total === 1 ? "match" : "matches"} for “${q}”` : `${result.total} ${result.total === 1 ? "file" : "files"}`) : result || error ? "" : q ? `Searching for “${q}”…${slow ? " The first search after a start takes longer." : ""}` : "Loading files…"}
           </p>
           {canAdd && <button className="add" aria-pressed={!!picked} onClick={() => setPicked(picked ? null : [])}>{picked ? "Stop choosing" : "Share files"}</button>}
           {canAdd && <Upload client={client?.id} project={project?.id} onAdded={() => { void load(); void reload(); }} />}

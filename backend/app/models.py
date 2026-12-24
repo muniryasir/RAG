@@ -1,5 +1,6 @@
 """The local models: text and image embeddings and the re-ranker. All run on the CPU, with no per-use cost."""
 
+import logging
 import threading
 from collections.abc import Iterator
 from functools import lru_cache
@@ -15,6 +16,7 @@ CLIP_TEXT = "Qdrant/clip-ViT-B-32-text"
 CLIP_IMAGE = "Qdrant/clip-ViT-B-32-vision"
 RERANKER = "Xenova/ms-marco-MiniLM-L-6-v2"
 _load = threading.Lock()
+log = logging.getLogger("uvicorn.error")  # shown in the terminal next to the server's own messages
 
 
 @lru_cache
@@ -68,6 +70,18 @@ def transcribe(sound: np.ndarray) -> Iterator[tuple[float, str]]:
     for s in model.transcribe(sound, vad_filter=True, beam_size=3)[0]:
         if text := s.text.strip():
             yield s.start, text
+
+
+def warm() -> None:
+    """Loads what a search needs, so the first person to search doesn't wait for it."""
+    try:
+        embed_query("start")
+        embed_for_images(["start"])
+        rerank("start", ["start"])
+    except Exception:
+        log.exception("The search models couldn't be loaded. The next search tries again.")
+    else:
+        log.info("Search models are ready.")
 
 
 def download() -> None:

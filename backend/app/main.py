@@ -1,4 +1,5 @@
 import sys
+import threading
 from contextlib import asynccontextmanager
 
 import anyio
@@ -7,7 +8,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from . import db
+from . import db, models
 from .auth import COOKIE, MIN_PASSWORD, hash_password, same_site, session_user
 from .config import settings
 from .ingest import worker
@@ -32,6 +33,7 @@ async def lifespan(_: FastAPI):
     try:
         db.migrate()
         first_admin()
+        threading.Thread(target=models.warm, daemon=True).start()
         if settings.run_worker:
             worker.start()
         yield
