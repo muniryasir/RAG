@@ -23,6 +23,7 @@ class Filters:
     client_id: UUID | None = None
     project_id: UUID | None = None
     kind: str | None = None
+    asset_ids: list[UUID] | None = None  # only these files. An empty list finds nothing.
 
     def sql(self) -> tuple[str, dict]:
         parts, p = [], {}
@@ -30,6 +31,9 @@ class Filters:
             if (v := getattr(self, col)) is not None:
                 parts.append(f" AND a.{col} = %(f_{col})s")
                 p[f"f_{col}"] = v
+        if self.asset_ids is not None:
+            parts.append(" AND a.id = ANY(%(f_assets)s)")
+            p["f_assets"] = self.asset_ids
         return "".join(parts), p
 
 

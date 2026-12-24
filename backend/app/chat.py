@@ -36,10 +36,13 @@ REWRITE = (
 )
 
 
-def evidence(c, user: User, found: search.Found) -> list[dict]:
-    """The numbered sources: the best passages, then photos that look like what was asked."""
-    answerable = any(h.relevant for h in found.hits)
-    hits = [h for h in found.hits if answerable and (h.relevant or h.score >= search.SUPPORTING)][:MAX_SOURCES]
+def evidence(c, user: User, found: search.Found, chosen: bool = False) -> list[dict]:
+    """The numbered sources: the best passages, then photos that look like what was asked.
+
+    When someone asks about files they chose, the best passages count even if none answers directly: "Sum this up".
+    """
+    answerable = chosen or any(h.relevant for h in found.hits)
+    hits = [h for h in found.hits if answerable and (chosen or h.relevant or h.score >= search.SUPPORTING)][:MAX_SOURCES]
     out = [
         {"asset_id": str(h.asset_id), "title": h.title, "kind": h.kind, "client": h.client, "page": h.page,
          "heading": h.heading, "body": h.body, "why": "text", "at": h.at_seconds, "source": h.source,
@@ -185,9 +188,10 @@ def _standalone(question: str, past: list[dict]) -> str:
         return question
 
 
-def answer(user: User, conversation_id: UUID, question: str, filters: search.Filters) -> Iterator[dict]:
+def answer(user: User, conversation_id: UUID, question: str, filters: search.Filters, files: list[UUID] | None = None) -> Iterator[dict]:
     """Yields events: sources, then text pieces, then done (with the final, checked text) or error.
 
+    `files` are the ones the conversation is about. `filters` may hold more, such as their contracts.
     Whatever was written is saved, also when the reader stops early or the engine fails half-way.
     """
     with conn() as c:
@@ -200,8 +204,8 @@ def answer(user: User, conversation_id: UUID, question: str, filters: search.Fil
     query = _standalone(question, past)
     with conn() as c:
         found = search.find(c, user, query, filters)
-        ruling = ruled.answer(c, user, query, filters.client_id)
-        sources = ruling[1] if ruling else evidence(c, user, found)
+        ruling = ruled.answer(c, user, query, filters, files)
+        sources = ruling[1] if ruling else evidence(c, user, found, files is not None)
     trace = _trace(found, query)
     engine = "rules" if ruling else engines.label()
     yield {"type": "sources", "sources": sources, "trace": trace}

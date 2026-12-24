@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from ..auth import User
+from ..search import Filters
 from . import check, question, store
 from .reading import CHANNELS
 
@@ -58,11 +59,14 @@ def _escape(t: str) -> str:
     return t.replace("[", "\\[")
 
 
-def answer(c, user: User, q: str, client_id: UUID | None) -> tuple[str, list[dict]] | None:
+def answer(c, user: User, q: str, filters: Filters, files: list[UUID] | None = None) -> tuple[str, list[dict]] | None:
     """(text, sources), or None when the question isn't about using an image we can name."""
     if not question.about_rights(q):
         return None
-    named = question.images_named(c, user, q, client_id)
+    named = question.images_named(c, user, q, filters)
+    if files and not named.images:
+        # "Can we use this on TV?" Words that aren't understood, such as another file's name, still lead to "check first".
+        named = question.Named(question.images(c, user, Filters(asset_ids=files)))
     if not named.images:
         return None
     use = question.use(q)

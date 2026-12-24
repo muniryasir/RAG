@@ -8,10 +8,10 @@ import calendar
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from uuid import UUID
 
 from ..access import visible
 from ..auth import User
+from ..search import Filters
 from . import places
 from .reading import _CHANNEL, _DATE, _M, _MONTH, channels_in, dates
 
@@ -163,16 +163,20 @@ def unclear(u: Use, known: set[str]) -> str:
     return " ".join(dict.fromkeys(out))[:120]
 
 
-def images_named(c, user: User, q: str, client_id: UUID | None) -> Named:
+def images(c, user: User, filters: Filters) -> list[dict]:
+    see, p = visible(user)
+    more, extra = filters.sql()
+    return c.execute(
+        f"SELECT a.id, a.title, a.filename, a.tags, cl.name AS client FROM assets a JOIN clients cl ON cl.id = a.client_id"
+        f" WHERE a.kind IN ('image', 'video') AND a.status = 'ready' AND {see}{more} ORDER BY a.title",
+        p | extra,
+    ).fetchall()
+
+
+def images_named(c, user: User, q: str, filters: Filters) -> Named:
     """The images a question means: by file name or title, or else by tag. Empty when it could mean many."""
     words = _words(q)
-    see, p = visible(user)
-    rows = c.execute(
-        f"SELECT a.id, a.title, a.filename, a.tags, cl.name AS client FROM assets a JOIN clients cl ON cl.id = a.client_id"
-        f" WHERE a.kind IN ('image', 'video')"
-        f" AND a.status = 'ready' AND {see} AND (%(cl)s::uuid IS NULL OR a.client_id = %(cl)s) ORDER BY a.title",
-        {"cl": client_id, **p},
-    ).fetchall()
+    rows = images(c, user, filters)
     asks_for_picture = bool(_PICTURE.search(q))
     full, part, tagged = [], [], []
     for r in rows:
