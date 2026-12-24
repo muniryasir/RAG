@@ -33,10 +33,10 @@ function Files() {
   const latest = useRef(0);
   const [picked, setPicked] = useState<Asset[] | null>(null); // null while not choosing files
 
-  const go = useCallback((change: Record<string, string | null>) => {
+  const go = useCallback((change: Record<string, string | null>, replace = false) => {
     const next = new URLSearchParams(query);
     for (const [k, v] of Object.entries(change)) if (v) next.set(k, v); else next.delete(k);
-    router.push(`/${next.size ? `?${next}` : ""}`, { scroll: false });
+    router[replace ? "replace" : "push"](`/${next.size ? `?${next}` : ""}`, { scroll: false });
   }, [query, router]);
 
   const load = useCallback(async (more = 0) => {
@@ -56,7 +56,24 @@ function Files() {
     if (ticket === latest.current) setBusy(false);
   }, [query, key]);
 
-  useEffect(() => { setText(params.get("q") ?? ""); void load(); }, [load, params]);
+  useEffect(() => { void load(); }, [load]);
+
+  // Search while typing, after a short pause. `sent` tells our own searches from Back and links, which fill the box.
+  const sent = useRef(q);
+  const search = useCallback((words: string) => {
+    if (words === q) return;
+    sent.current = words;
+    go({ q: words || null }, !!q && !!words); // one step in the history for one search, not one for each letter
+  }, [go, q]);
+  useEffect(() => {
+    if (q !== sent.current) { sent.current = q; setText(q); }
+  }, [q]);
+  useEffect(() => {
+    const words = text.trim();
+    if (words === sent.current || words.length === 1) return;
+    const t = setTimeout(() => search(words), 350);
+    return () => clearTimeout(t);
+  }, [text, search]);
 
   useEffect(() => {
     setSlow(false);
@@ -97,8 +114,8 @@ function Files() {
       </aside>
 
       <section>
-        <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); go({ q: text.trim() || null }); }}>
-          <input type="search" value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value && q) go({ q: null }); }} placeholder="A bay from above, LT-207, no television…" aria-label="Search files by what they show or say" maxLength={300} />
+        <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); search(text.trim()); }}>
+          <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="A bay from above, LT-207, no television…" aria-label="Search files by what they show or say" maxLength={300} />
           <button className="primary">Search</button>
         </form>
         <div className="bar">
@@ -123,7 +140,8 @@ function Files() {
               : <><h2>No files here yet</h2><p>{canAdd ? "Add images, video, audio, PDFs, Word files or notes, and they become searchable. Most take a few seconds, long recordings some minutes." : "Files will show up here when your agency adds them."}</p></>}
           </div>
         )}
-        <Sheet items={result?.items ?? []} searching={!!q} picked={picked} toggle={(a) => setPicked((p) => p && (p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : [...p, a]))} />
+        {/* The last list stays faintly visible, and can't be opened, until the new one is there. */}
+        <Sheet items={(result ?? found?.result)?.items ?? []} stale={!result} searching={!!q} picked={picked} toggle={(a) => setPicked((p) => p && (p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : [...p, a]))} />
         {result && !q && result.items.length < result.total && <button className="more" disabled={busy} onClick={() => load(result.items.length)}>Show more</button>}
       </section>
     </div>
@@ -131,9 +149,9 @@ function Files() {
 }
 
 /** A contact sheet: rows of frames at their own proportions, with the caption on the film edge. */
-function Sheet({ items, searching, picked, toggle }: { items: Asset[]; searching: boolean; picked: Asset[] | null; toggle: (a: Asset) => void }) {
+function Sheet({ items, stale, searching, picked, toggle }: { items: Asset[]; stale: boolean; searching: boolean; picked: Asset[] | null; toggle: (a: Asset) => void }) {
   return (
-    <ul className="sheet">
+    <ul className="sheet" inert={stale} aria-busy={stale}>
       {items.map((a, i) => {
         const ratio = a.width ? Math.min(2.2, Math.max(0.62, a.width / (a.height ?? 1))) : a.kind === "audio" ? 1.3 : 0.95;
         const ready = a.status === "ready";
@@ -146,7 +164,7 @@ function Sheet({ items, searching, picked, toggle }: { items: Asset[]; searching
                 {ready && (a.kind === "image" || a.kind === "video" || a.mime === "application/pdf") ? <img src={preview(a.id)} alt="" loading="lazy" />
                   : <span className="paper">{a.status === "failed" ? "Couldn't be read" : ready ? a.title : "Reading…"}</span>}
                 {a.duration && <span className="length">{clock(a.duration)}</span>}
-                {searching && i === 0 && <svg className="ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 58C1 18 40 4 66 6c34 3 33 48 20 70C74 97 28 98 12 78 4 66 6 44 22 26" /></svg>}
+                {searching && !stale && i === 0 && <svg className="ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M10 58C1 18 40 4 66 6c34 3 33 48 20 70C74 97 28 98 12 78 4 66 6 44 22 26" /></svg>}
               </span>
               <span className="edge"><b>{a.title}</b><small>{a.client}</small>{a.rights && ready && <MarkLine mark={a.rights} />}</span>
               {searching && a.match && a.match.source === "document" && (

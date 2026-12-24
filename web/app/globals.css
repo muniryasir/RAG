@@ -90,6 +90,7 @@ a.tag:hover { border-color: var(--ink); }
 
 .sheet { display: flex; flex-wrap: wrap; gap: 1rem; }
 .sheet::after { content: ""; flex: 1000 1 0; }
+.sheet[inert] { opacity: 0.25; }
 .sheet li { --h: 11.5rem; flex: var(--r) 1 calc(var(--h) * var(--r)); max-width: calc(var(--h) * var(--r) * 1.45); min-width: 8.5rem; }
 .sheet a { display: block; color: inherit; text-decoration: none; }
 .frame { position: relative; display: block; aspect-ratio: var(--r); background: #dfe9ee; }
