@@ -97,7 +97,7 @@ docker compose exec api python -m app.cli demo
 
 The second command loads the demo agency and prints four sign-ins with different access. Then open http://localhost:3000. The first start downloads the search models (about 0.9 GB).
 
-It works without any key: answers are then quotes from the files. For written answers, copy `.env.example` to `.env`, set `ANSWER_ENGINE` and a key, and run `docker compose up -d` again. When an engine is set, the passages that match a question, the text of new documents, the transcripts of new recordings and small copies of new images are sent to it.
+It works without any key: answers are then quotes from the files. For written answers, [add your own key](#use-your-own-api-key).
 
 To start with an empty library instead, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` before the first start.
 
@@ -135,6 +135,28 @@ npm install
 npm run dev
 ```
 </details>
+
+## Use your own API key
+
+No key comes with this project, and you don't need one for search, the rights checks, sharing or access. A language model adds answers in full sentences, better descriptions of new files, and help with reading unusual contracts.
+
+1. Create a key. For Claude, that is in the [Claude Console](https://platform.claude.com). API use is paid separately from a Claude Pro subscription.
+2. If the project folder has no `.env` file yet, copy `.env.example` to `.env`.
+3. Set these lines in `.env`:
+
+   | For | Lines in `.env` |
+   |---|---|
+   | Claude | `ANSWER_ENGINE=anthropic` and `ANTHROPIC_API_KEY=` your key |
+   | OpenAI | `ANSWER_ENGINE=openai`, `OPENAI_API_KEY=` your key and `OPENAI_MODEL=` the model's name |
+   | Ollama, on your own computer | `ANSWER_ENGINE=openai`, `OPENAI_BASE_URL=http://localhost:11434/v1` and `OPENAI_MODEL=` the model's name. No key. With the app in Docker, use `host.docker.internal` in place of `localhost`. |
+
+4. Restart the API: `docker compose up -d`, or stop and start `uvicorn`.
+
+The chat no longer says "No language model is connected" when it worked. Files that are already in the library keep their descriptions until you choose "Read the file again" on their page.
+
+**Keep the key in `.env` only.** Git ignores that file. Never put a key in the code, in `.env.example` or in an issue. If one gets out, delete it where you made it and create a new one.
+
+When an engine is set, the passages that match a question, the text of new documents, the transcripts of new recordings and small copies of new images are sent to it.
 
 ## Tests
 
