@@ -11,3 +11,5 @@ next-env.d.ts
 /data
 /models
 .DS_Store
+*.egg-info/
+/web/AGENTS.md
